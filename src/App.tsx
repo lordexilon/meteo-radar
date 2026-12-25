@@ -1,24 +1,45 @@
 import {
   AlertTriangle,
+  Bell,
+  BellOff,
+  BellRing,
   CloudRain,
   Compass,
+  Download,
   Droplets,
+  ExternalLink,
+  HeartHandshake,
   MapPin,
   RefreshCw,
+  Share,
   Thermometer,
   Wind,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CitySearch } from './components/CitySearch';
 import { MetricCard } from './components/MetricCard';
 import { RadarMap } from './components/RadarMap';
 import { TrendChart } from './components/TrendChart';
+import { usePwaInstall } from './hooks/usePwaInstall';
+import {
+  evaluateWeatherAlerts,
+  getNotificationPermission,
+  isNotificationSupported,
+  loadAlertsEnabled,
+  notifyWeatherAlertIfNeeded,
+  saveAlertsEnabled,
+  sendBrowserNotification,
+} from './services/weatherAlerts';
 import {
   DEFAULT_LOCATION,
   fetchWeatherForecast,
   type CityLocation,
   type WeatherForecastData,
 } from './services/weatherApi';
+
+const APPLICANDOLA_URL = 'https://applicandola.com/';
+const ACTIVE_MONITOR_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes while app is open
 
 function describeTemperature(temp: number): string {
   if (temp >= 33) return 'Calor intenso';
@@ -62,20 +83,73 @@ export function App() {
   const [forecast, setForecast] = useState<WeatherForecastData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const [fetchRequest, setFetchRequest] = useState({
+    tick: 0,
+    bypassCache: false,
+  });
+
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(loadAlertsEnabled);
+  const [alertNotice, setAlertNotice] = useState<string | null>(null);
+
+  const {
+    canInstall,
+    showIosGuide,
+    setShowIosGuide,
+    promptInstall,
+  } = usePwaInstall();
 
   const handleSelectCity = useCallback((city: CityLocation) => {
     setSelectedCity(city);
     setIsLoading(true);
     setError(null);
+    setFetchRequest((prev) => ({ tick: prev.tick + 1, bypassCache: false }));
   }, []);
 
   const handleRefreshForecast = useCallback(() => {
     setIsLoading(true);
     setError(null);
-    setRefreshTick((t) => t + 1);
+    setFetchRequest((prev) => ({ tick: prev.tick + 1, bypassCache: true }));
   }, []);
 
+  const handleToggleAlerts = useCallback(async () => {
+    setAlertNotice(null);
+
+    if (alertsEnabled) {
+      setAlertsEnabled(false);
+      saveAlertsEnabled(false);
+      return;
+    }
+
+    if (!isNotificationSupported()) {
+      setAlertNotice(
+        'En iPhone/iPad, primero agrega MeteoRadar a tu pantalla de inicio (Compartir → Agregar a pantalla de inicio) para habilitar alertas.',
+      );
+      return;
+    }
+
+    let permission = getNotificationPermission();
+    if (permission === 'default') {
+      permission = await window.Notification.requestPermission();
+    }
+
+    if (permission === 'granted') {
+      setAlertsEnabled(true);
+      saveAlertsEnabled(true);
+      await sendBrowserNotification(
+        'Alertas activadas · MeteoRadar',
+        `Te avisaremos gratis mientras la app esté abierta si detectamos lluvia intensa, viento fuerte o calor extremo en ${selectedCity.name.split('/')[0].trim()}.`,
+        'meteo-radar-alerts-enabled',
+      );
+    } else {
+      setAlertsEnabled(false);
+      saveAlertsEnabled(false);
+      setAlertNotice(
+        'Las notificaciones están bloqueadas en tu navegador. Habilítalas en los permisos del sitio para activar alertas.',
+      );
+    }
+  }, [alertsEnabled, selectedCity.name]);
+
+  // Load forecast on city change or manual refresh
   useEffect(() => {
     const controller = new AbortController();
 
@@ -83,6 +157,7 @@ export function App() {
       selectedCity.latitude,
       selectedCity.longitude,
       controller.signal,
+      { bypassCache: fetchRequest.bypassCache },
     )
       .then((data) => {
         setForecast(data);
@@ -103,7 +178,27 @@ export function App() {
       });
 
     return () => controller.abort();
-  }, [selectedCity, refreshTick]);
+  }, [selectedCity, fetchRequest]);
+
+  // Periodic background-tab monitoring while app is open when alerts are enabled
+  useEffect(() => {
+    if (!alertsEnabled) return;
+
+    const intervalId = window.setInterval(() => {
+      setFetchRequest((prev) => ({ tick: prev.tick + 1, bypassCache: false }));
+    }, ACTIVE_MONITOR_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [alertsEnabled]);
+
+  // Evaluate active weather alert and fire browser notification when enabled
+  const activeAlert =
+    forecast !== null ? evaluateWeatherAlerts(selectedCity, forecast) : null;
+
+  useEffect(() => {
+    if (!alertsEnabled || !activeAlert) return;
+    void notifyWeatherAlertIfNeeded(activeAlert);
+  }, [alertsEnabled, activeAlert]);
 
   const isDefaultCity =
     selectedCity.latitude === DEFAULT_LOCATION.latitude &&
@@ -125,9 +220,25 @@ export function App() {
         {/* Header & Search */}
         <header className="flex flex-col gap-4 border-b border-slate-800/80 pb-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-medium tracking-wider text-sky-400 uppercase">
-              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>MeteoRadar Open Source</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tracking-wider uppercase">
+              <span className="inline-flex items-center gap-1.5 text-sky-400">
+                <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>MeteoRadar</span>
+              </span>
+              <span className="text-slate-700" aria-hidden="true">
+                ·
+              </span>
+              <a
+                href={APPLICANDOLA_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-400 normal-case tracking-normal transition-colors hover:text-sky-300"
+              >
+                Gentileza de{' '}
+                <span className="font-semibold text-slate-200">
+                  ApplicandoLA
+                </span>
+              </a>
             </div>
 
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -156,13 +267,13 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center lg:w-auto lg:min-w-[420px] lg:justify-end">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center lg:w-auto lg:min-w-[460px] lg:justify-end">
             <CitySearch
               selectedCity={selectedCity}
               onSelectCity={handleSelectCity}
             />
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
               {!isDefaultCity && (
                 <button
                   type="button"
@@ -178,16 +289,54 @@ export function App() {
 
               <button
                 type="button"
+                id="toggle-alerts-btn"
+                onClick={() => void handleToggleAlerts()}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-medium transition-colors sm:flex-none ${
+                  alertsEnabled
+                    ? 'border-sky-500/45 bg-sky-500/15 text-sky-300 hover:bg-sky-500/20'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-sky-300'
+                }`}
+                title={
+                  alertsEnabled
+                    ? 'Alertas activas (clic para desactivar)'
+                    : 'Activar alertas meteorológicas gratuitas mientras la app está abierta'
+                }
+                aria-pressed={alertsEnabled}
+              >
+                {alertsEnabled ? (
+                  <BellRing className="h-3.5 w-3.5 text-sky-400" />
+                ) : (
+                  <Bell className="h-3.5 w-3.5" />
+                )}
+                <span>{alertsEnabled ? 'Alertas ON' : 'Alertas'}</span>
+              </button>
+
+              {canInstall && (
+                <button
+                  type="button"
+                  id="install-pwa-btn"
+                  onClick={() => void promptInstall()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2.5 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25 sm:flex-none"
+                  title="Instalar MeteoRadar como aplicación en tu dispositivo"
+                >
+                  <Download className="h-3.5 w-3.5 text-indigo-300" />
+                  <span>Instalar</span>
+                </button>
+              )}
+
+              <button
+                type="button"
                 id="refresh-weather-btn"
                 onClick={handleRefreshForecast}
                 disabled={isLoading}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50 sm:flex-none"
-                title="Actualizar datos meteorológicos"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
+                title="Actualizar datos meteorológicos en vivo"
+                aria-label="Actualizar datos meteorológicos"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin text-sky-400' : ''}`}
                 />
-                <span>Actualizar</span>
+                <span className="sr-only sm:not-sr-only">Actualizar</span>
               </button>
             </div>
           </div>
@@ -195,6 +344,56 @@ export function App() {
 
         {/* Main Content */}
         <main className="mt-5 flex flex-1 flex-col gap-5 sm:mt-6 sm:gap-6">
+          {/* iOS Safari Install Instructions Banner */}
+          {showIosGuide && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-950/35 px-4 py-3 text-xs text-indigo-100 sm:text-sm"
+            >
+              <div className="flex items-start gap-2.5">
+                <Share className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+                <p>
+                  Para instalar en iPhone/iPad: toca el botón{' '}
+                  <strong className="font-semibold text-white">Compartir</strong>{' '}
+                  en Safari y luego selecciona{' '}
+                  <strong className="font-semibold text-white">
+                    Agregar a pantalla de inicio
+                  </strong>
+                  .
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIosGuide(false)}
+                className="rounded-lg p-1 text-indigo-300 hover:bg-indigo-500/20 hover:text-white"
+                aria-label="Cerrar instrucciones de instalación"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Notification Permission / Guidance Notice */}
+          {alertNotice && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-3 rounded-2xl border border-slate-700/80 bg-slate-900/85 px-4 py-3 text-xs text-slate-200 sm:text-sm"
+            >
+              <div className="flex items-start gap-2.5">
+                <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                <p>{alertNotice}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAlertNotice(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                aria-label="Cerrar aviso de alertas"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
           {/* Error Banner */}
           {error && (
             <div
@@ -213,6 +412,35 @@ export function App() {
               >
                 Reintentar
               </button>
+            </div>
+          )}
+
+          {/* Active Weather Advisory Banner (when rain/wind/extreme heat detected) */}
+          {activeAlert && !error && (
+            <div
+              id="active-weather-alert"
+              role="status"
+              className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-xs sm:items-center sm:text-sm ${
+                activeAlert.severity === 'rain'
+                  ? 'border-indigo-500/35 bg-indigo-950/35 text-indigo-100'
+                  : activeAlert.severity === 'heat'
+                    ? 'border-amber-500/35 bg-amber-950/30 text-amber-100'
+                    : 'border-sky-500/35 bg-sky-950/35 text-sky-100'
+              }`}
+            >
+              <AlertTriangle
+                className={`mt-0.5 h-4 w-4 shrink-0 sm:mt-0 ${
+                  activeAlert.severity === 'rain'
+                    ? 'text-indigo-400'
+                    : activeAlert.severity === 'heat'
+                      ? 'text-amber-400'
+                      : 'text-sky-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <span className="font-semibold">{activeAlert.title}: </span>
+                <span className="text-slate-200/90">{activeAlert.body}</span>
+              </div>
             </div>
           )}
 
@@ -305,39 +533,95 @@ export function App() {
           </div>
         </main>
 
-        {/* Footer */}
-        <footer className="mt-8 flex flex-col items-center justify-between gap-2 border-t border-slate-800/70 pt-4 text-xs text-slate-500 sm:flex-row">
-          <p>
-            Datos meteorológicos por{' '}
+        {/* Footer: Social Responsibility Card + Open Data Attribution */}
+        <footer className="mt-8 space-y-4">
+          <div
+            id="csr-applicandola-banner"
+            className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/80 bg-slate-900/65 p-4 shadow-lg shadow-slate-950/40 sm:flex-row sm:items-center sm:p-5"
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20"
+                aria-hidden="true"
+              >
+                <HeartHandshake className="h-4 w-4" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold tracking-wide text-sky-400 uppercase">
+                  Responsabilidad Social · Servicio Abierto a la Comunidad
+                </p>
+                <p className="text-xs leading-relaxed text-slate-300 sm:text-sm">
+                  Herramienta meteorológica gratuita y sin anuncios, ofrecida
+                  como gentileza de{' '}
+                  <a
+                    href={APPLICANDOLA_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-slate-100 underline decoration-sky-500/50 underline-offset-2 transition-colors hover:text-sky-300"
+                  >
+                    ApplicandoLA
+                  </a>{' '}
+                  (Software, Automatización e IA · Paraguay) para facilitar el
+                  acceso rápido al clima y radar de lluvia.
+                </p>
+              </div>
+            </div>
+
             <a
-              href="https://open-meteo.com/"
+              id="applicandola-website-link"
+              href={APPLICANDOLA_URL}
               target="_blank"
-              rel="noreferrer"
-              className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/75 px-4 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:bg-slate-800 hover:text-sky-300"
             >
-              Open-Meteo
-            </a>{' '}
-            · Radar por{' '}
-            <a
-              href="https://www.rainviewer.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
-            >
-              RainViewer
-            </a>{' '}
-            · Mapa base{' '}
-            <a
-              href="https://carto.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
-            >
-              CARTO
-            </a>{' '}
-            / OSM
-          </p>
-          <p className="text-slate-500">100% Open Source · Sin API Key</p>
+              <span>Visitar ApplicandoLA</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          </div>
+
+          <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-800/70 pt-4 text-xs text-slate-500 sm:flex-row">
+            <p className="text-center sm:text-left">
+              Datos meteorológicos por{' '}
+              <a
+                href="https://open-meteo.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
+              >
+                Open-Meteo
+              </a>{' '}
+              · Radar por{' '}
+              <a
+                href="https://www.rainviewer.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
+              >
+                RainViewer
+              </a>{' '}
+              · Mapa base{' '}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noreferrer"
+                className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
+              >
+                OpenStreetMap
+              </a>
+            </p>
+            <p className="text-slate-500">
+              © 2026{' '}
+              <a
+                href={APPLICANDOLA_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-400 hover:text-sky-400"
+              >
+                ApplicandoLA
+              </a>{' '}
+              · 100% Open Source
+            </p>
+          </div>
         </footer>
       </div>
     </div>

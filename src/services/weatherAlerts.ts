@@ -1,0 +1,165 @@
+import type { CityLocation, WeatherForecastData } from './weatherApi';
+
+export interface WeatherAlert {
+  id: string;
+  severity: 'rain' | 'wind' | 'heat';
+  title: string;
+  body: string;
+}
+
+const ALERTS_ENABLED_KEY = 'meteo_radar_alerts_enabled_v1';
+const COOLDOWN_PREFIX = 'meteo_radar_alert_sent_v1:';
+const ALERT_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes per city + alert type
+
+export function isNotificationSupported(): boolean {
+  return typeof window !== 'undefined' && 'Notification' in window;
+}
+
+export function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (!isNotificationSupported()) return 'unsupported';
+  return window.Notification.permission;
+}
+
+export function loadAlertsEnabled(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(ALERTS_ENABLED_KEY) === 'true' &&
+      getNotificationPermission() === 'granted'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function saveAlertsEnabled(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(ALERTS_ENABLED_KEY, enabled ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function evaluateWeatherAlerts(
+  city: CityLocation,
+  forecast: WeatherForecastData,
+): WeatherAlert | null {
+  const { current, hourly48h } = forecast;
+  const shortName = city.name.split('/')[0].trim();
+
+  if (current.precipitation >= 0.5) {
+    return {
+      id: `${city.id}:rain-now`,
+      severity: 'rain',
+      title: `Lluvia activa en ${shortName}`,
+      body: `Se registran ${current.precipitation.toFixed(1)} mm de precipitación y ${current.temperature.toFixed(1)} °C.`,
+    };
+  }
+
+  const next3h = hourly48h.slice(0, 3);
+  const peakRainHour = next3h.reduce<(typeof next3h)[number] | null>(
+    (best, point) =>
+      !best || point.precipitationProbability > best.precipitationProbability
+        ? point
+        : best,
+    null,
+  );
+
+  if (peakRainHour && peakRainHour.precipitationProbability >= 70) {
+    return {
+      id: `${city.id}:rain-soon`,
+      severity: 'rain',
+      title: `Probabilidad alta de lluvia en ${shortName}`,
+      body: `${peakRainHour.precipitationProbability}% de probabilidad hacia las ${peakRainHour.label}. Revisa el radar en vivo.`,
+    };
+  }
+
+  if (current.windSpeed >= 40) {
+    return {
+      id: `${city.id}:wind-strong`,
+      severity: 'wind',
+      title: `Viento fuerte en ${shortName}`,
+      body: `Ráfagas actuales de ${current.windSpeed.toFixed(1)} km/h.`,
+    };
+  }
+
+  if (current.temperature >= 36) {
+    return {
+      id: `${city.id}:heat-extreme`,
+      severity: 'heat',
+      title: `Calor intenso en ${shortName}`,
+      body: `Temperatura actual de ${current.temperature.toFixed(1)} °C con ${current.humidity}% de humedad.`,
+    };
+  }
+
+  return null;
+}
+
+function isInCooldown(alertId: string): boolean {
+  try {
+    const raw = window.localStorage.getItem(`${COOLDOWN_PREFIX}${alertId}`);
+    if (!raw) return false;
+    const sentAt = Number(raw);
+    return Number.isFinite(sentAt) && Date.now() - sentAt < ALERT_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markSent(alertId: string): void {
+  try {
+    window.localStorage.setItem(
+      `${COOLDOWN_PREFIX}${alertId}`,
+      String(Date.now()),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function sendBrowserNotification(
+  title: string,
+  body: string,
+  tag: string,
+): Promise<boolean> {
+  if (getNotificationPermission() !== 'granted') {
+    return false;
+  }
+
+  const options: NotificationOptions = {
+    body,
+    tag,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (registration && 'showNotification' in registration) {
+        await registration.showNotification(title, options);
+        return true;
+      }
+    }
+    new window.Notification(title, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function notifyWeatherAlertIfNeeded(
+  alert: WeatherAlert,
+): Promise<boolean> {
+  if (isInCooldown(alert.id)) {
+    return false;
+  }
+
+  const sent = await sendBrowserNotification(alert.title, alert.body, alert.id);
+  if (sent) {
+    markSent(alert.id);
+  }
+  return sent;
+}

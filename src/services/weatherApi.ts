@@ -1,3 +1,5 @@
+import { getCached, setCached } from './cache';
+
 export interface CityLocation {
   id: number;
   name: string;
@@ -101,6 +103,10 @@ interface RainViewerApiResponse {
   };
 }
 
+const FORECAST_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const RADAR_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes
+const GEOCODE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
 const SHORT_WEEKDAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const SHORT_MONTHS = [
   'ene',
@@ -155,27 +161,69 @@ function formatHourlyLabels(isoString: string): {
   };
 }
 
+/**
+ * Fetches JSON preferring the Edge-cached same-origin `/api/*` endpoint in production,
+ * transparently falling back to the direct public API if `/api/*` is unavailable.
+ */
+async function fetchJsonWithEdgeFallback<T>(
+  edgeUrl: string,
+  directUrl: string,
+  errorLabel: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (import.meta.env.PROD) {
+    try {
+      const edgeResponse = await fetch(edgeUrl, { signal });
+      const contentType = edgeResponse.headers.get('content-type') ?? '';
+      if (edgeResponse.ok && contentType.includes('application/json')) {
+        return (await edgeResponse.json()) as T;
+      }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err;
+      // Fall through to direct public API
+    }
+  }
+
+  const directResponse = await fetch(directUrl, { signal });
+  if (!directResponse.ok) {
+    throw new Error(`${errorLabel} (HTTP ${directResponse.status}).`);
+  }
+  return (await directResponse.json()) as T;
+}
+
 export async function fetchWeatherForecast(
   lat: number,
   lon: number,
   signal?: AbortSignal,
+  options?: { bypassCache?: boolean },
 ): Promise<WeatherForecastData> {
-  const url =
+  const roundedLat = lat.toFixed(2);
+  const roundedLon = lon.toFixed(2);
+  const cacheKey = `forecast:${roundedLat},${roundedLon}`;
+
+  if (!options?.bypassCache) {
+    const cached = getCached<WeatherForecastData>(cacheKey);
+    if (cached) {
+      return cached.value;
+    }
+  }
+
+  const refreshParam = options?.bypassCache ? '&refresh=1' : '';
+  const edgeUrl = `/api/weather?lat=${encodeURIComponent(roundedLat)}&lon=${encodeURIComponent(roundedLon)}${refreshParam}`;
+  const directUrl =
     `https://api.open-meteo.com/v1/forecast` +
-    `?latitude=${encodeURIComponent(lat.toFixed(4))}` +
-    `&longitude=${encodeURIComponent(lon.toFixed(4))}` +
+    `?latitude=${encodeURIComponent(roundedLat)}` +
+    `&longitude=${encodeURIComponent(roundedLon)}` +
     `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation` +
     `&hourly=temperature_2m,precipitation_probability` +
     `&timezone=auto&forecast_days=3`;
 
-  const response = await fetch(url, { signal });
-  if (!response.ok) {
-    throw new Error(
-      `No se pudo obtener el pronóstico meteorológico (HTTP ${response.status}).`,
-    );
-  }
-
-  const data = (await response.json()) as OpenMeteoForecastResponse;
+  const data = await fetchJsonWithEdgeFallback<OpenMeteoForecastResponse>(
+    edgeUrl,
+    directUrl,
+    'No se pudo obtener el pronóstico meteorológico',
+    signal,
+  );
 
   if (!data.current || !data.hourly || !Array.isArray(data.hourly.time)) {
     throw new Error('La respuesta de Open-Meteo no contiene datos válidos.');
@@ -214,7 +262,7 @@ export async function fetchWeatherForecast(
     });
   }
 
-  return {
+  const result: WeatherForecastData = {
     latitude: data.latitude,
     longitude: data.longitude,
     timezone: data.timezone,
@@ -228,6 +276,9 @@ export async function fetchWeatherForecast(
     },
     hourly48h,
   };
+
+  setCached(cacheKey, result, FORECAST_CACHE_TTL_MS);
+  return result;
 }
 
 export async function searchCities(
@@ -239,21 +290,31 @@ export async function searchCities(
     return [];
   }
 
-  const url =
+  const normalized = trimmed.toLowerCase();
+  const cacheKey = `geocode:${normalized}`;
+  const cached = getCached<CityLocation[]>(cacheKey);
+  if (cached) {
+    return cached.value;
+  }
+
+  const edgeUrl = `/api/geocode?name=${encodeURIComponent(normalized)}`;
+  const directUrl =
     `https://geocoding-api.open-meteo.com/v1/search` +
     `?name=${encodeURIComponent(trimmed)}&count=5&language=es`;
 
-  const response = await fetch(url, { signal });
-  if (!response.ok) {
-    throw new Error(`Error buscando ciudades (HTTP ${response.status}).`);
-  }
+  const data = await fetchJsonWithEdgeFallback<OpenMeteoGeocodingResponse>(
+    edgeUrl,
+    directUrl,
+    'Error buscando ciudades',
+    signal,
+  );
 
-  const data = (await response.json()) as OpenMeteoGeocodingResponse;
   if (!data.results || data.results.length === 0) {
+    setCached(cacheKey, [], GEOCODE_CACHE_TTL_MS);
     return [];
   }
 
-  return data.results.map((item) => ({
+  const cities: CityLocation[] = data.results.map((item) => ({
     id: item.id,
     name: item.name,
     admin1: item.admin1,
@@ -263,22 +324,34 @@ export async function searchCities(
     longitude: item.longitude,
     timezone: item.timezone,
   }));
+
+  setCached(cacheKey, cities, GEOCODE_CACHE_TTL_MS);
+  return cities;
 }
 
 export async function fetchRadarMaps(
   signal?: AbortSignal,
+  options?: { bypassCache?: boolean },
 ): Promise<RadarMapsData> {
-  const response = await fetch(
-    'https://api.rainviewer.com/public/weather-maps.json',
-    { signal },
-  );
-  if (!response.ok) {
-    throw new Error(
-      `No se pudieron cargar los frames del radar (HTTP ${response.status}).`,
-    );
+  const cacheKey = 'radar:maps';
+
+  if (!options?.bypassCache) {
+    const cached = getCached<RadarMapsData>(cacheKey);
+    if (cached) {
+      return cached.value;
+    }
   }
 
-  const data = (await response.json()) as RainViewerApiResponse;
+  const edgeUrl = options?.bypassCache ? '/api/radar?refresh=1' : '/api/radar';
+  const directUrl = 'https://api.rainviewer.com/public/weather-maps.json';
+
+  const data = await fetchJsonWithEdgeFallback<RainViewerApiResponse>(
+    edgeUrl,
+    directUrl,
+    'No se pudieron cargar los frames del radar',
+    signal,
+  );
+
   const pastFrames: RadarFrame[] = (data.radar?.past ?? []).map((frame) => ({
     time: frame.time,
     path: frame.path,
@@ -297,12 +370,15 @@ export async function fetchRadarMaps(
     throw new Error('RainViewer no devolvió frames de radar disponibles.');
   }
 
-  return {
+  const result: RadarMapsData = {
     host: data.host || 'https://tilecache.rainviewer.com',
     generated: data.generated,
     frames,
     lastPastIndex: Math.max(0, pastFrames.length - 1),
   };
+
+  setCached(cacheKey, result, RADAR_CACHE_TTL_MS);
+  return result;
 }
 
 export function buildRadarTileUrl(host: string, path: string): string {

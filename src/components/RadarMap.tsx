@@ -152,11 +152,13 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
     }
   }, [location.latitude, location.longitude, location.name]);
 
-  // Fetch RainViewer frames on mount and manual refresh
+  // Fetch RainViewer frames on mount (cached) and manual refresh (bypass cache)
   useEffect(() => {
     const controller = new AbortController();
 
-    fetchRadarMaps(controller.signal)
+    fetchRadarMaps(controller.signal, {
+      bypassCache: radarRefreshTick > 0,
+    })
       .then((data) => {
         setRadarData(data);
         setActiveIndex(data.lastPastIndex);
