@@ -1,0 +1,166 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      sans-serif;
+  }
+
+  html,
+  body {
+    margin: 0;
+    min-height: 100%;
+    background-color: #020617; /* slate-950 */
+    color: #f1f5f9; /* slate-100 */
+  }
+}
+
+.font-mono-nums {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Leaflet dark theme refinements */
+.leaflet-container {
+  background: #090e1a !important;
+  font-family: 'Inter', system-ui, sans-serif !important;
+}
+
+/* Dark-mode styling applied exclusively to OSM basemap tiles when no CARTO API key is set */
+.dark-basemap-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%)
+    saturate(38%);
+}
+
+.leaflet-control-zoom {
+  border: 1px solid rgba(51, 65, 85, 0.75) !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+  box-shadow: 0 10px 25px -5px rgba(2, 6, 23, 0.7) !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: rgba(15, 23, 42, 0.9) !important;
+  color: #e2e8f0 !important;
+  border-bottom-color: rgba(51, 65, 85, 0.7) !important;
+  backdrop-filter: blur(8px);
+  width: 32px !important;
+  height: 32px !important;
+  line-height: 32px !important;
+  font-size: 16px !important;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: rgba(30, 41, 59, 0.98) !important;
+  color: #38bdf8 !important;
+}
+
+.leaflet-control-attribution {
+  background: rgba(2, 6, 23, 0.72) !important;
+  color: #94a3b8 !important;
+  font-size: 10px !important;
+  padding: 2px 8px !important;
+  border-top-left-radius: 0.5rem;
+  backdrop-filter: blur(4px);
+}
+
+.leaflet-control-attribution a {
+  color: #7dd3fc !important;
+}
+
+/* Location pin marker animation */
+.city-marker-wrapper {
+  background: transparent;
+  border: none;
+}
+
+.city-marker-pulse {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.city-marker-pulse::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  background: rgba(14, 165, 233, 0.35);
+  animation: radar-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.city-marker-core {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #0ea5e9;
+  border: 2.5px solid #f8fafc;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.3), 0 4px 10px rgba(2, 6, 23, 0.8);
+}
+
+@keyframes radar-ping {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.85;
+  }
+  75%,
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+/* Custom radar timeline slider */
+input[type='range'].radar-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].radar-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+}
+
+input[type='range'].radar-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: #f8fafc;
+  border: 2.5px solid #0ea5e9;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.65);
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+
+input[type='range'].radar-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  border-color: #38bdf8;
+}
+
+input[type='range'].radar-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(51, 65, 85, 0.85);
+}
+
+input[type='range'].radar-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #f8fafc;
+  border: 2.5px solid #0ea5e9;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.65);
+  transition: transform 150ms ease, border-color 150ms ease;
+}
