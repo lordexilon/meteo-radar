@@ -382,6 +382,6 @@ export async function fetchRadarMaps(
 }
 
 export function buildRadarTileUrl(host: string, path: string): string {
-  // Color scheme 2 (Universal Blue), smooth=1, snow=1
-  return `${host}${path}/256/{z}/{x}/{y}/2/1_1.png`;
+  // 512px high-DPI radar tiles rendered onto 256px grid, Color scheme 2 (Universal Blue), smooth=1, snow=1
+  return `${host}${path}/512/{z}/{x}/{y}/2/1_1.png`;
 }

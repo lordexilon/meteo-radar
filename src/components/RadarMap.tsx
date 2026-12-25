@@ -1,6 +1,8 @@
 import L from 'leaflet';
 import {
   AlertCircle,
+  Globe2,
+  LocateFixed,
   Pause,
   Play,
   Radio,
@@ -25,6 +27,9 @@ const CARTO_API_KEY = import.meta.env.VITE_CARTO_API_KEY?.trim() ?? '';
 const CARTO_DARK_TILES =
   'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
 const OSM_BASEMAP_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+const REGIONAL_ZOOM = 5;
+const LOCAL_ZOOM = 7;
 
 function formatUnixTime(unixSeconds: number, timezone?: string): string {
   const date = new Date(unixSeconds * 1000);
@@ -58,13 +63,14 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const radarLayerRef = useRef<L.TileLayer | null>(null);
+  const pendingCleanupLayersRef = useRef<Set<L.TileLayer>>(new Set());
 
   const [radarData, setRadarData] = useState<RadarMapsData | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingRadar, setIsLoadingRadar] = useState(true);
   const [radarError, setRadarError] = useState<string | null>(null);
-
+  const [viewMode, setViewMode] = useState<'regional' | 'local'>('regional');
   const [radarRefreshTick, setRadarRefreshTick] = useState(0);
 
   const handleRefreshRadar = useCallback(() => {
@@ -73,6 +79,20 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
     setRadarRefreshTick((tick) => tick + 1);
   }, []);
 
+  const handleSetViewMode = useCallback(
+    (mode: 'regional' | 'local') => {
+      setViewMode(mode);
+      const map = mapRef.current;
+      if (!map) return;
+      map.setView(
+        [location.latitude, location.longitude],
+        mode === 'regional' ? REGIONAL_ZOOM : LOCAL_ZOOM,
+        { animate: true },
+      );
+    },
+    [location.latitude, location.longitude],
+  );
+
   // Initialize Leaflet map safely under React StrictMode
   useEffect(() => {
     const container = containerRef.current;
@@ -80,12 +100,17 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
 
     const map = L.map(container, {
       center: [location.latitude, location.longitude],
-      zoom: 8,
+      zoom: REGIONAL_ZOOM,
       minZoom: 3,
-      maxZoom: 16,
+      maxZoom: 14,
       zoomControl: false,
       attributionControl: true,
     });
+
+    // Dedicated pane above basemap tiles (200) and below markers (600)
+    const radarPane = map.createPane('radarOverlayPane');
+    radarPane.style.zIndex = '350';
+    radarPane.style.pointerEvents = 'none';
 
     L.control.zoom({ position: 'topright' }).addTo(map);
 
@@ -119,10 +144,28 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
       opacity: 0.92,
     });
 
+    map.on('zoomend', () => {
+      setViewMode(map.getZoom() >= LOCAL_ZOOM ? 'local' : 'regional');
+    });
+
     mapRef.current = map;
     markerRef.current = marker;
 
+    // Ensure tiles fill the canvas cleanly after mobile/responsive layout changes
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    resizeObserver.observe(container);
+
+    const pendingCleanup = pendingCleanupLayersRef.current;
+
     return () => {
+      resizeObserver.disconnect();
+      for (const layer of pendingCleanup) {
+        layer.remove();
+      }
+      pendingCleanup.clear();
+
       if (radarLayerRef.current) {
         radarLayerRef.current.remove();
         radarLayerRef.current = null;
@@ -181,7 +224,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
     return () => controller.abort();
   }, [radarRefreshTick]);
 
-  // Swap active RainViewer tile layer via ref
+  // Swap active RainViewer tile layer via ref without flicker
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !radarData || radarData.frames.length === 0) return;
@@ -191,11 +234,12 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
 
     const previousLayer = radarLayerRef.current;
     const nextLayer = L.tileLayer(buildRadarTileUrl(radarData.host, frame.path), {
+      pane: 'radarOverlayPane',
       tileSize: 256,
-      opacity: 0.72,
-      zIndex: 10,
+      opacity: 0.85,
       maxNativeZoom: 7,
-      maxZoom: 19,
+      maxZoom: 14,
+      crossOrigin: true,
       attribution:
         '<a href="https://www.rainviewer.com/api.html" target="_blank" rel="noreferrer">RainViewer</a>',
     });
@@ -203,9 +247,27 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
     nextLayer.addTo(map);
     radarLayerRef.current = nextLayer;
 
-    if (previousLayer) {
+    if (!previousLayer) return;
+
+    const pendingCleanup = pendingCleanupLayersRef.current;
+    pendingCleanup.add(previousLayer);
+
+    let removed = false;
+    const removePrevious = () => {
+      if (removed) return;
+      removed = true;
       previousLayer.remove();
-    }
+      pendingCleanup.delete(previousLayer);
+    };
+
+    nextLayer.once('load', removePrevious);
+    const fallbackTimer = window.setTimeout(removePrevious, 1200);
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      nextLayer.off('load', removePrevious);
+      removePrevious();
+    };
   }, [radarData, activeIndex]);
 
   // Play / Pause animation timer
@@ -214,7 +276,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
 
     const intervalId = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % radarData.frames.length);
-    }, 650);
+    }, 750);
 
     return () => window.clearInterval(intervalId);
   }, [isPlaying, radarData]);
@@ -241,22 +303,49 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-100 sm:text-base">
-              Radar de Precipitación
+              Radar de Lluvia
             </h2>
             <p className="truncate text-xs text-slate-400">
-              {CARTO_API_KEY ? 'CARTO Dark' : 'Mapa oscuro OSM'} + RainViewer
+              {CARTO_API_KEY ? 'CARTO Dark' : 'OSM Oscuro'} · RainViewer
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Quick Regional vs Local Zoom Switcher */}
           <div
-            className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1 text-[11px] text-slate-400 sm:flex"
-            title="Escala de intensidad de lluvia"
+            className="inline-flex rounded-lg border border-slate-800 bg-slate-950/75 p-0.5 text-[11px]"
+            role="group"
+            aria-label="Escala del mapa"
           >
-            <span>Débil</span>
-            <span className="h-2 w-14 rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-amber-400" />
-            <span>Intensa</span>
+            <button
+              type="button"
+              id="radar-zoom-regional-btn"
+              onClick={() => handleSetViewMode('regional')}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                viewMode === 'regional'
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="Vista regional de precipitaciones"
+            >
+              <Globe2 className="h-3 w-3" />
+              <span>Región</span>
+            </button>
+            <button
+              type="button"
+              id="radar-zoom-local-btn"
+              onClick={() => handleSetViewMode('local')}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                viewMode === 'local'
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="Vista cercana a la ciudad"
+            >
+              <LocateFixed className="h-3 w-3" />
+              <span className="hidden xs:inline sm:inline">Ciudad</span>
+            </button>
           </div>
 
           <button
@@ -266,17 +355,18 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
             disabled={isLoadingRadar}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
             title="Actualizar frames de radar"
+            aria-label="Actualizar frames de radar"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isLoadingRadar ? 'animate-spin text-sky-400' : ''}`}
             />
-            <span className="hidden sm:inline">Actualizar</span>
+            <span className="hidden md:inline">Actualizar</span>
           </button>
         </div>
       </div>
 
       {/* Interactive map canvas + floating controls */}
-      <div className="relative h-[380px] w-full sm:h-[440px] lg:h-[480px]">
+      <div className="relative h-[390px] w-full sm:h-[440px] lg:h-[480px]">
         <div
           ref={containerRef}
           id="leaflet-radar-canvas"
@@ -284,8 +374,8 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
         />
 
         {/* Top-left compact floating indicator (leaves right clear for Leaflet zoom) */}
-        <div className="pointer-events-none absolute top-3 left-3 z-[400] max-w-[calc(100%-64px)]">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur-md">
+        <div className="pointer-events-none absolute top-3 left-3 z-[400] flex max-w-[calc(100%-64px)] flex-col items-start gap-1.5">
+          <div className="inline-flex max-w-full items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/82 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur-md">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
                 isNowcast
@@ -296,6 +386,16 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
               }`}
             />
             <span className="truncate font-medium">{location.name}</span>
+          </div>
+
+          {/* Compact precipitation intensity legend */}
+          <div
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800/80 bg-slate-950/78 px-2.5 py-1 text-[10px] text-slate-300 backdrop-blur-md"
+            title="Escala de intensidad de lluvia RainViewer"
+          >
+            <span>Débil</span>
+            <span className="h-1.5 w-16 rounded-full bg-gradient-to-r from-sky-400 via-amber-400 to-rose-500" />
+            <span>Intensa</span>
           </div>
         </div>
 
