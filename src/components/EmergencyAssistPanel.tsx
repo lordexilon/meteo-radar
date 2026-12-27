@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Flame,
   Info,
+  MessageCircle,
   Phone,
   ShieldAlert,
   Waves,
@@ -21,7 +22,9 @@ interface EmergencyPhoneItem {
   telHref: string;
   agency: string;
   detail: string;
-  tone: 'rose' | 'sky' | 'amber' | 'indigo';
+  tone: 'rose' | 'sky' | 'amber' | 'indigo' | 'emerald';
+  whatsappHref?: string;
+  whatsappLabel?: string;
 }
 
 interface OfficialChannelItem {
@@ -36,35 +39,46 @@ const PARAGUAY_EMERGENCY_NUMBERS: EmergencyPhoneItem[] = [
     number: '132',
     telHref: 'tel:132',
     agency: 'Bomberos Voluntarios (CBVP)',
-    detail: 'Rescates, árboles caídos, incendios, derrumbes',
+    detail: 'Solo llamada · Rescates, árboles caídos, incendios',
     tone: 'rose',
   },
   {
     number: '911',
     telHref: 'tel:911',
     agency: 'Policía Nacional',
-    detail: 'Emergencias generales y coordinación',
+    detail: 'Solo llamada · Emergencias generales y coordinación',
     tone: 'sky',
   },
   {
     number: '141',
     telHref: 'tel:021141',
     agency: 'SEME · Ambulancias 24 h',
-    detail: 'Urgencias médicas (celular: 021-141)',
+    detail: 'Solo llamada · Urgencias médicas (celular: 021-141)',
     tone: 'indigo',
   },
   {
     number: '160',
     telHref: 'tel:160',
-    agency: 'ANDE · Opción 1',
-    detail: 'Cables caídos o cortes eléctricos (no acercarse)',
+    agency: 'ANDE · Electricidad (op. 1)',
+    detail: 'Cables caídos (llamar) o cortes de luz por WhatsApp LUZ',
     tone: 'amber',
+    whatsappHref: 'https://wa.me/595962160160',
+    whatsappLabel: 'WhatsApp 0962 160 160',
+  },
+  {
+    number: '162',
+    telHref: 'tel:021162',
+    agency: 'ESSAP · Agua potable',
+    detail: 'Falta de agua o caños rotos (021-162 o WhatsApp)',
+    tone: 'emerald',
+    whatsappHref: 'https://wa.me/595972377801',
+    whatsappLabel: 'WhatsApp 0972 377 801',
   },
   {
     number: '0986 111 001',
     telHref: 'tel:+595986111001',
     agency: 'SEN · Emergencia Nacional',
-    detail: 'Asistencia humanitaria por temporales/crecidas',
+    detail: 'Atención 24 h · Asistencia humanitaria por temporales',
     tone: 'sky',
   },
 ];
@@ -78,7 +92,7 @@ const PARAGUAY_OFFICIAL_CHANNELS: OfficialChannelItem[] = [
   },
   {
     name: 'Canal de WhatsApp DMH',
-    subtitle: 'Difusión directa de boletines y avisos de tormenta',
+    subtitle: 'Difusión oficial de boletines y avisos de tormenta',
     url: 'https://whatsapp.com/channel/0029ValMUnsLtOjJLasAuV3a',
     badge: 'WhatsApp',
   },
@@ -101,8 +115,8 @@ const PARAGUAY_OFFICIAL_CHANNELS: OfficialChannelItem[] = [
     badge: 'Ríos',
   },
   {
-    name: 'INFONA · Manejo del Fuego',
-    subtitle: 'Focos de calor oficiales y monitoreo de incendios',
+    name: 'INFONA · Fuego y Denuncias',
+    subtitle: 'Focos de calor oficiales y reportes de quemas',
     url: 'https://infona.gov.py/portal-de-manejo-integral-del-fuego/',
     badge: 'Fuego',
   },
@@ -115,6 +129,8 @@ const PHONE_TONE_CLASSES: Record<EmergencyPhoneItem['tone'], string> = {
     'border-amber-500/30 bg-amber-950/20 hover:border-amber-400/50 hover:bg-amber-950/35',
   indigo:
     'border-indigo-500/25 bg-indigo-950/20 hover:border-indigo-400/45 hover:bg-indigo-950/35',
+  emerald:
+    'border-emerald-500/30 bg-emerald-950/20 hover:border-emerald-400/50 hover:bg-emerald-950/35',
 };
 
 const PHONE_NUMBER_CLASSES: Record<EmergencyPhoneItem['tone'], string> = {
@@ -122,6 +138,7 @@ const PHONE_NUMBER_CLASSES: Record<EmergencyPhoneItem['tone'], string> = {
   sky: 'text-sky-300',
   amber: 'text-amber-300',
   indigo: 'text-indigo-300',
+  emerald: 'text-emerald-300',
 };
 
 export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
@@ -231,26 +248,50 @@ export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
               {PARAGUAY_EMERGENCY_NUMBERS.map((item) => (
-                <a
+                <div
                   key={item.number}
-                  href={item.telHref}
-                  aria-label={`Llamar al ${item.number}, ${item.agency}: ${item.detail}`}
-                  className={`flex min-h-[58px] items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${PHONE_TONE_CLASSES[item.tone]}`}
+                  className={`flex flex-col gap-2 rounded-xl border px-4 py-3 transition-colors ${PHONE_TONE_CLASSES[item.tone]}`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-100">
-                      {item.agency}
-                    </div>
-                    <div className="a11y-sublabel text-xs text-slate-300">
-                      {item.detail}
-                    </div>
-                  </div>
-                  <span
-                    className={`font-mono-nums shrink-0 text-base font-bold ${PHONE_NUMBER_CLASSES[item.tone]}`}
+                  <a
+                    href={item.telHref}
+                    aria-label={`Llamar al ${item.number}, ${item.agency}: ${item.detail}`}
+                    className="flex min-h-[44px] items-center justify-between gap-3"
                   >
-                    {item.number}
-                  </span>
-                </a>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-100">
+                        {item.agency}
+                      </div>
+                      <div className="a11y-sublabel text-xs text-slate-300">
+                        {item.detail}
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono-nums shrink-0 text-base font-bold ${PHONE_NUMBER_CLASSES[item.tone]}`}
+                    >
+                      {item.number}
+                    </span>
+                  </a>
+
+                  {item.whatsappHref && item.whatsappLabel && (
+                    <a
+                      href={item.whatsappHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Abrir WhatsApp oficial de ${item.agency}: ${item.whatsappLabel}`}
+                      className="inline-flex min-h-[38px] w-fit items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20"
+                    >
+                      <MessageCircle
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{item.whatsappLabel}</span>
+                      <ExternalLink
+                        className="h-3 w-3 shrink-0 opacity-80"
+                        aria-hidden="true"
+                      />
+                    </a>
+                  )}
+                </div>
               ))}
             </div>
           </div>

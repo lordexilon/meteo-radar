@@ -212,6 +212,10 @@ html[data-theme='light'] .bg-sky-950\/20 {
   background-color: #e0f2fe !important;
 }
 
+html[data-theme='light'] .bg-emerald-950\/20 {
+  background-color: #d1fae5 !important;
+}
+
 html[data-theme='light'] .shadow-slate-950\/80,
 html[data-theme='light'] .shadow-slate-950\/50,
 html[data-theme='light'] .shadow-slate-950\/45,
