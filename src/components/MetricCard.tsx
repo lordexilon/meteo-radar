@@ -61,7 +61,9 @@ export function MetricCard({
               {unit}
             </span>
           </div>
-          <p className="mt-1.5 truncate text-xs text-slate-400">{sublabel}</p>
+          <p className="mt-1.5 truncate text-xs text-slate-400" title={sublabel}>
+            {sublabel}
+          </p>
         </div>
       )}
     </article>

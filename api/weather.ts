@@ -25,8 +25,9 @@ export async function GET(request: Request): Promise<Response> {
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${encodeURIComponent(lat)}` +
     `&longitude=${encodeURIComponent(lon)}` +
-    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation` +
+    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code` +
     `&hourly=temperature_2m,precipitation_probability` +
+    `&daily=precipitation_sum` +
     `&timezone=auto&forecast_days=3`;
 
   try {

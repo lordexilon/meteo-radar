@@ -27,7 +27,16 @@ export interface CurrentWeather {
   temperature: number;
   humidity: number;
   windSpeed: number;
+  /** Raw precipitation in mm during Open-Meteo's current interval (typically 15 minutes). */
   precipitation: number;
+  /** Duration in minutes of Open-Meteo's current interval (defaults to 15). */
+  precipitationIntervalMinutes: number;
+  /** Normalized precipitation intensity in mm/h derived from interval precipitation. */
+  precipitationRateMmH: number;
+  /** WMO weather interpretation code (0-99). */
+  weatherCode: number;
+  /** Model-estimated total precipitation for today in mm. */
+  todayPrecipitationSum: number | null;
 }
 
 export interface HourlyPoint {
@@ -61,6 +70,21 @@ export interface RadarMapsData {
   lastPastIndex: number;
 }
 
+export type SatelliteProduct = 'G19-ABI-FD-BAND13-GRAD' | 'globalir';
+
+export interface SatelliteFrame {
+  time: number;
+  datePart: string;
+  timePart: string;
+}
+
+export interface SatelliteMapsData {
+  product: SatelliteProduct;
+  host: string;
+  generated: number;
+  frames: SatelliteFrame[];
+}
+
 interface OpenMeteoForecastResponse {
   latitude: number;
   longitude: number;
@@ -68,15 +92,21 @@ interface OpenMeteoForecastResponse {
   timezone_abbreviation: string;
   current: {
     time: string;
+    interval?: number;
     temperature_2m: number;
     relative_humidity_2m: number;
     wind_speed_10m: number;
     precipitation: number;
+    weather_code?: number;
   };
   hourly: {
     time: string[];
     temperature_2m: number[];
     precipitation_probability: number[];
+  };
+  daily?: {
+    time?: string[];
+    precipitation_sum?: number[];
   };
 }
 
@@ -103,8 +133,13 @@ interface RainViewerApiResponse {
   };
 }
 
+type SatelliteApiResponse =
+  | SatelliteMapsData
+  | Record<string, string[]>;
+
 const FORECAST_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const RADAR_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes
+const SATELLITE_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes
 const GEOCODE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 const SHORT_WEEKDAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -199,7 +234,7 @@ export async function fetchWeatherForecast(
 ): Promise<WeatherForecastData> {
   const roundedLat = lat.toFixed(2);
   const roundedLon = lon.toFixed(2);
-  const cacheKey = `forecast:${roundedLat},${roundedLon}`;
+  const cacheKey = `forecast:v2:${roundedLat},${roundedLon}`;
 
   if (!options?.bypassCache) {
     const cached = getCached<WeatherForecastData>(cacheKey);
@@ -214,8 +249,9 @@ export async function fetchWeatherForecast(
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${encodeURIComponent(roundedLat)}` +
     `&longitude=${encodeURIComponent(roundedLon)}` +
-    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation` +
+    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code` +
     `&hourly=temperature_2m,precipitation_probability` +
+    `&daily=precipitation_sum` +
     `&timezone=auto&forecast_days=3`;
 
   const data = await fetchJsonWithEdgeFallback<OpenMeteoForecastResponse>(
@@ -262,6 +298,28 @@ export async function fetchWeatherForecast(
     });
   }
 
+  const rawIntervalSeconds = Number(data.current.interval);
+  const intervalSeconds =
+    Number.isFinite(rawIntervalSeconds) && rawIntervalSeconds > 0
+      ? rawIntervalSeconds
+      : 900; // Open-Meteo current observations default to 15-minute intervals
+  const precipitationIntervalMinutes = Math.max(
+    1,
+    Math.round(intervalSeconds / 60),
+  );
+  const rawPrecip = Number.isFinite(data.current.precipitation)
+    ? Math.max(0, data.current.precipitation)
+    : 0;
+  const precipitationRateMmH = Number(
+    (rawPrecip * (3600 / intervalSeconds)).toFixed(1),
+  );
+  const rawTodaySum = data.daily?.precipitation_sum?.[0];
+  const todayPrecipitationSum = Number.isFinite(rawTodaySum)
+    ? Number(Number(rawTodaySum).toFixed(1))
+    : null;
+  const rawWeatherCode = Number(data.current.weather_code);
+  const weatherCode = Number.isFinite(rawWeatherCode) ? rawWeatherCode : 0;
+
   const result: WeatherForecastData = {
     latitude: data.latitude,
     longitude: data.longitude,
@@ -272,7 +330,11 @@ export async function fetchWeatherForecast(
       temperature: Number(data.current.temperature_2m.toFixed(1)),
       humidity: Math.round(data.current.relative_humidity_2m),
       windSpeed: Number(data.current.wind_speed_10m.toFixed(1)),
-      precipitation: Number(data.current.precipitation.toFixed(2)),
+      precipitation: Number(rawPrecip.toFixed(2)),
+      precipitationIntervalMinutes,
+      precipitationRateMmH,
+      weatherCode,
+      todayPrecipitationSum,
     },
     hourly48h,
   };
@@ -384,4 +446,111 @@ export async function fetchRadarMaps(
 export function buildRadarTileUrl(host: string, path: string): string {
   // 512px high-DPI radar tiles rendered onto 256px grid, Color scheme 2 (Universal Blue), smooth=1, snow=1
   return `${host}${path}/512/{z}/{x}/{y}/2/1_1.png`;
+}
+
+const REALEARTH_HOST = 'https://realearth.ssec.wisc.edu';
+const SATELLITE_MAX_FRAMES = 13;
+
+function parseRealEarthTimestamp(raw: string): SatelliteFrame | null {
+  const match = /^(\d{4})(\d{2})(\d{2})\.(\d{2})(\d{2})(\d{2})$/.exec(raw);
+  if (!match) return null;
+
+  const [, y, m, d, hh, mm, ss] = match;
+  const unixMs = Date.UTC(
+    Number(y),
+    Number(m) - 1,
+    Number(d),
+    Number(hh),
+    Number(mm),
+    Number(ss),
+  );
+  if (!Number.isFinite(unixMs)) return null;
+
+  return {
+    time: Math.floor(unixMs / 1000),
+    datePart: `${y}${m}${d}`,
+    timePart: `${hh}${mm}${ss}`,
+  };
+}
+
+/**
+ * Selects GOES-19 ABI Full Disk Band 13 enhanced IR across the Americas (10-minute cadence),
+ * falling back to SSEC Global IR mosaic for locations outside GOES-East disk coverage.
+ */
+export function getRecommendedSatelliteProduct(
+  lat: number,
+  lon: number,
+): SatelliteProduct {
+  if (lon >= -145 && lon <= -10 && lat >= -70 && lat <= 70) {
+    return 'G19-ABI-FD-BAND13-GRAD';
+  }
+  return 'globalir';
+}
+
+export async function fetchSatelliteMaps(
+  product: SatelliteProduct,
+  signal?: AbortSignal,
+  options?: { bypassCache?: boolean },
+): Promise<SatelliteMapsData> {
+  const cacheKey = `satellite:${product}`;
+
+  if (!options?.bypassCache) {
+    const cached = getCached<SatelliteMapsData>(cacheKey);
+    if (cached) {
+      return cached.value;
+    }
+  }
+
+  const refreshParam = options?.bypassCache ? '&refresh=1' : '';
+  const edgeUrl = `/api/satellite?product=${encodeURIComponent(product)}${refreshParam}`;
+  const directUrl = `${REALEARTH_HOST}/api/times?products=${encodeURIComponent(product)}`;
+
+  const data = await fetchJsonWithEdgeFallback<SatelliteApiResponse>(
+    edgeUrl,
+    directUrl,
+    'No se pudieron cargar las imágenes satelitales GOES-19',
+    signal,
+  );
+
+  let result: SatelliteMapsData;
+  if (
+    'frames' in data &&
+    Array.isArray(data.frames) &&
+    typeof data.host === 'string'
+  ) {
+    result = data as SatelliteMapsData;
+  } else {
+    const rawList = Array.isArray((data as Record<string, string[]>)[product])
+      ? (data as Record<string, string[]>)[product]
+      : [];
+    const frames = rawList
+      .slice(-SATELLITE_MAX_FRAMES)
+      .map(parseRealEarthTimestamp)
+      .filter((f): f is SatelliteFrame => f !== null);
+
+    if (frames.length === 0) {
+      throw new Error(
+        'SSEC RealEarth no devolvió frames satelitales disponibles.',
+      );
+    }
+
+    result = {
+      product,
+      host: REALEARTH_HOST,
+      generated: Math.floor(Date.now() / 1000),
+      frames,
+    };
+  }
+
+  setCached(cacheKey, result, SATELLITE_CACHE_TTL_MS);
+  return result;
+}
+
+export function buildSatelliteTileUrl(
+  host: string,
+  product: SatelliteProduct,
+  datePart: string,
+  timePart: string,
+): string {
+  return `${host}/tiles/${product}/${datePart}/${timePart}/{z}/{x}/{y}.png`;
 }

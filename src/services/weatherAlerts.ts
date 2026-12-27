@@ -49,12 +49,25 @@ export function evaluateWeatherAlerts(
   const { current, hourly48h } = forecast;
   const shortName = city.name.split('/')[0].trim();
 
-  if (current.precipitation >= 0.5) {
+  if (current.weatherCode >= 95) {
+    const rateText =
+      current.precipitationRateMmH > 0
+        ? ` (~${current.precipitationRateMmH.toFixed(1)} mm/h)`
+        : '';
+    return {
+      id: `${city.id}:storm-now`,
+      severity: 'rain',
+      title: `Tormenta eléctrica en ${shortName}`,
+      body: `Modelo Open-Meteo reporta tormenta activa${rateText} y ${current.temperature.toFixed(1)} °C. Revisa el satélite GOES-19.`,
+    };
+  }
+
+  if (current.precipitationRateMmH >= 1.0 || current.precipitation >= 0.25) {
     return {
       id: `${city.id}:rain-now`,
       severity: 'rain',
       title: `Lluvia activa en ${shortName}`,
-      body: `Se registran ${current.precipitation.toFixed(1)} mm de precipitación y ${current.temperature.toFixed(1)} °C.`,
+      body: `Intensidad estimada de ${current.precipitationRateMmH.toFixed(1)} mm/h (${current.precipitation.toFixed(2)} mm/${current.precipitationIntervalMinutes} min) y ${current.temperature.toFixed(1)} °C.`,
     };
   }
 

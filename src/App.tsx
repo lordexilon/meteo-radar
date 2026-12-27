@@ -63,11 +63,44 @@ function describeWind(speed: number): string {
   return 'Viento en calma';
 }
 
-function describePrecipitation(mm: number): string {
-  if (mm >= 7.5) return 'Lluvia intensa ahora';
-  if (mm >= 2.5) return 'Lluvia moderada ahora';
-  if (mm > 0) return 'Lluvia débil / llovizna';
-  return 'Sin lluvia ahora';
+function describeWmoPrecipitation(weatherCode: number): string | null {
+  if (weatherCode >= 95) return 'Tormenta eléctrica';
+  if (weatherCode === 82) return 'Chaparrón intenso';
+  if (weatherCode === 81) return 'Chaparrón moderado';
+  if (weatherCode === 80) return 'Chaparrón ligero';
+  if (weatherCode === 65) return 'Lluvia intensa';
+  if (weatherCode === 63) return 'Lluvia moderada';
+  if (weatherCode === 61) return 'Lluvia ligera';
+  if (weatherCode === 55) return 'Llovizna densa';
+  if (weatherCode === 53) return 'Llovizna moderada';
+  if (weatherCode === 51) return 'Llovizna ligera';
+  return null;
+}
+
+function describePrecipitation(
+  rateMmH: number,
+  weatherCode: number,
+  todaySumMm: number | null,
+): string {
+  const wmoLabel = describeWmoPrecipitation(weatherCode);
+  let status: string;
+
+  if (wmoLabel) {
+    status = wmoLabel;
+  } else if (rateMmH >= 7.5) {
+    status = 'Lluvia intensa';
+  } else if (rateMmH >= 2.5) {
+    status = 'Lluvia moderada';
+  } else if (rateMmH > 0) {
+    status = 'Lluvia ligera';
+  } else {
+    status = 'Sin lluvia ahora';
+  }
+
+  if (todaySumMm !== null && todaySumMm >= 0.5) {
+    return `${status} · Hoy ~${todaySumMm.toFixed(1)} mm`;
+  }
+  return status;
 }
 
 function formatCurrentObservation(isoTime: string): string {
@@ -260,8 +293,9 @@ export function App() {
               </span>
               {forecast && (
                 <span className="font-mono-nums text-slate-400">
-                  Observación: {formatCurrentObservation(forecast.current.time)}{' '}
-                  ({forecast.timezoneAbbreviation})
+                  Modelo Open-Meteo:{' '}
+                  {formatCurrentObservation(forecast.current.time)} (
+                  {forecast.timezoneAbbreviation})
                 </span>
               )}
             </div>
@@ -500,12 +534,18 @@ export function App() {
               id="metric-precipitation"
               label="Precipitación"
               value={
-                forecast ? forecast.current.precipitation.toFixed(1) : '--'
+                forecast
+                  ? forecast.current.precipitationRateMmH.toFixed(1)
+                  : '--'
               }
-              unit="mm"
+              unit="mm/h"
               sublabel={
                 forecast
-                  ? describePrecipitation(forecast.current.precipitation)
+                  ? describePrecipitation(
+                      forecast.current.precipitationRateMmH,
+                      forecast.current.weatherCode,
+                      forecast.current.todayPrecipitationSum,
+                    )
                   : 'Consultando lluvia...'
               }
               icon={CloudRain}
@@ -562,7 +602,7 @@ export function App() {
                     ApplicandoLA
                   </a>{' '}
                   (Software, Automatización e IA · Paraguay) para facilitar el
-                  acceso rápido al clima y radar de lluvia.
+                  acceso rápido al clima, satélite GOES-19 y radar de lluvia.
                 </p>
               </div>
             </div>
@@ -581,7 +621,7 @@ export function App() {
 
           <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-800/70 pt-4 text-xs text-slate-500 sm:flex-row">
             <p className="text-center sm:text-left">
-              Datos meteorológicos por{' '}
+              Datos climáticos (modelo) por{' '}
               <a
                 href="https://open-meteo.com/"
                 target="_blank"
@@ -590,7 +630,16 @@ export function App() {
               >
                 Open-Meteo
               </a>{' '}
-              · Radar por{' '}
+              · Satélite GOES-19 por{' '}
+              <a
+                href="https://realearth.ssec.wisc.edu/"
+                target="_blank"
+                rel="noreferrer"
+                className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
+              >
+                NOAA / SSEC RealEarth
+              </a>{' '}
+              · Radar Doppler por{' '}
               <a
                 href="https://www.rainviewer.com/"
                 target="_blank"
