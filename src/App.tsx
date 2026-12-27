@@ -326,7 +326,7 @@ export function App() {
       saveAlertsEnabled(true);
       await sendBrowserNotification(
         'Alertas activadas · MeteoRadar',
-        `Te avisaremos gratis mientras la app esté abierta si detectamos lluvia intensa, viento fuerte o calor extremo en ${selectedCity.name.split('/')[0].trim()}.`,
+        `Te avisaremos gratis mientras la app esté abierta ante tormentas, lluvia fuerte, riesgo de incendio, radiación UV alta o viento intenso en ${selectedCity.name.split('/')[0].trim()}.`,
         'meteo-radar-alerts-enabled',
       );
     } else {
@@ -380,14 +380,16 @@ export function App() {
     return () => window.clearInterval(intervalId);
   }, [alertsEnabled]);
 
-  // Evaluate active weather alert and fire browser notification when enabled
-  const activeAlert =
-    forecast !== null ? evaluateWeatherAlerts(selectedCity, forecast) : null;
+  // Evaluate all active weather alerts (storms/rain, fire risk, strong UV, wind, heat)
+  const activeAlerts =
+    forecast !== null ? evaluateWeatherAlerts(selectedCity, forecast) : [];
 
   useEffect(() => {
-    if (!alertsEnabled || !activeAlert) return;
-    void notifyWeatherAlertIfNeeded(activeAlert);
-  }, [alertsEnabled, activeAlert]);
+    if (!alertsEnabled || activeAlerts.length === 0) return;
+    for (const alert of activeAlerts) {
+      void notifyWeatherAlertIfNeeded(alert);
+    }
+  }, [alertsEnabled, activeAlerts]);
 
   const isDefaultCity =
     selectedCity.latitude === DEFAULT_LOCATION.latitude &&
@@ -738,38 +740,57 @@ export function App() {
             </div>
           )}
 
-          {/* Active Weather Advisory Banner (rain/storm/fire/UV/wind/heat) */}
-          {activeAlert && !error && (
-            <div
-              id="active-weather-alert"
-              role="status"
-              className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-xs sm:items-center sm:text-sm ${
-                activeAlert.severity === 'fire'
-                  ? 'border-rose-500/40 bg-rose-950/35 text-rose-100'
-                  : activeAlert.severity === 'rain'
-                    ? 'border-indigo-500/35 bg-indigo-950/35 text-indigo-100'
-                    : activeAlert.severity === 'heat' ||
-                        activeAlert.severity === 'uv'
-                      ? 'border-amber-500/35 bg-amber-950/30 text-amber-100'
-                      : 'border-sky-500/35 bg-sky-950/35 text-sky-100'
-              }`}
-            >
-              <AlertTriangle
-                className={`mt-0.5 h-4 w-4 shrink-0 sm:mt-0 ${
-                  activeAlert.severity === 'fire'
-                    ? 'text-rose-400'
-                    : activeAlert.severity === 'rain'
-                      ? 'text-indigo-400'
-                      : activeAlert.severity === 'heat' ||
-                          activeAlert.severity === 'uv'
-                        ? 'text-amber-400'
-                        : 'text-sky-400'
-                }`}
-              />
-              <div className="min-w-0">
-                <span className="font-semibold">{activeAlert.title}: </span>
-                <span className="text-slate-200/90">{activeAlert.body}</span>
-              </div>
+          {/* Active Weather Advisory Banners (simultaneous rain/storm, fire, UV, wind, heat) */}
+          {activeAlerts.length > 0 && !error && (
+            <div className="flex flex-col gap-2.5" id="active-weather-alerts">
+              {activeAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  role="status"
+                  className={`flex flex-col justify-between gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:flex-row sm:items-center sm:text-sm ${
+                    alert.severity === 'fire'
+                      ? 'border-rose-500/40 bg-rose-950/35 text-rose-100'
+                      : alert.severity === 'rain'
+                        ? 'border-indigo-500/35 bg-indigo-950/35 text-indigo-100'
+                        : alert.severity === 'heat' || alert.severity === 'uv'
+                          ? 'border-amber-500/35 bg-amber-950/30 text-amber-100'
+                          : 'border-sky-500/35 bg-sky-950/35 text-sky-100'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start gap-3 sm:items-center">
+                    <AlertTriangle
+                      className={`mt-0.5 h-4 w-4 shrink-0 sm:mt-0 ${
+                        alert.severity === 'fire'
+                          ? 'text-rose-400'
+                          : alert.severity === 'rain'
+                            ? 'text-indigo-400'
+                            : alert.severity === 'heat' ||
+                                alert.severity === 'uv'
+                              ? 'text-amber-400'
+                              : 'text-sky-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <span className="font-semibold">{alert.title}: </span>
+                      <span className="text-slate-200/90">{alert.body}</span>
+                    </div>
+                  </div>
+
+                  {(alert.severity === 'fire' ||
+                    alert.severity === 'rain' ||
+                    alert.severity === 'wind') && (
+                    <button
+                      type="button"
+                      onClick={handleJumpToEmergency}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 self-start rounded-lg border border-current/25 bg-slate-950/40 px-2.5 py-1.5 text-xs font-semibold transition-colors hover:bg-slate-900/70 sm:self-center"
+                    >
+                      <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Ver ayuda</span>
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 
