@@ -1,27 +1,24 @@
 import L from 'leaflet';
 import {
   AlertCircle,
+  CloudLightning,
+  Flame,
   Globe2,
-  Layers,
   LocateFixed,
   Pause,
   Play,
-  Radio,
   RefreshCw,
   Satellite,
   SkipBack,
   SkipForward,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  buildRadarTileUrl,
   buildSatelliteTileUrl,
-  fetchRadarMaps,
   fetchSatelliteMaps,
   getRecommendedSatelliteProduct,
+  isWithinGoesEastCoverage,
   type CityLocation,
-  type RadarMapsData,
-  type SatelliteFrame,
   type SatelliteMapsData,
 } from '../services/weatherApi';
 
@@ -30,14 +27,7 @@ export interface RadarMapProps {
   timezone?: string;
 }
 
-type MapLayerMode = 'hybrid' | 'satellite' | 'radar';
-
-interface TimelineFrame {
-  time: number;
-  type: 'past' | 'nowcast';
-  radarPath?: string;
-  satelliteFrame?: SatelliteFrame;
-}
+type SatelliteMode = 'storms' | 'fire';
 
 const CARTO_API_KEY = import.meta.env.VITE_CARTO_API_KEY?.trim() ?? '';
 const CARTO_DARK_TILES =
@@ -74,52 +64,38 @@ function createLocationMarkerIcon(): L.DivIcon {
   });
 }
 
-function findClosestSatelliteFrame(
-  frames: SatelliteFrame[],
-  targetUnixSeconds: number,
-): SatelliteFrame | undefined {
-  if (frames.length === 0) return undefined;
-  let best = frames[0];
-  let bestDiff = Math.abs(frames[0].time - targetUnixSeconds);
-
-  for (let i = 1; i < frames.length; i++) {
-    const diff = Math.abs(frames[i].time - targetUnixSeconds);
-    if (diff < bestDiff) {
-      best = frames[i];
-      bestDiff = diff;
-    }
-  }
-  return best;
-}
-
 export function RadarMap({ location, timezone }: RadarMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
-  const radarLayerRef = useRef<L.TileLayer | null>(null);
   const satelliteLayerRef = useRef<L.TileLayer | null>(null);
   const pendingCleanupLayersRef = useRef<Set<L.TileLayer>>(new Set());
 
-  const [radarData, setRadarData] = useState<RadarMapsData | null>(null);
   const [satelliteData, setSatelliteData] = useState<SatelliteMapsData | null>(
     null,
   );
-  const [mapMode, setMapMode] = useState<MapLayerMode>('hybrid');
+  const [satelliteMode, setSatelliteMode] = useState<SatelliteMode>('storms');
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isLoadingLayers, setIsLoadingLayers] = useState(true);
+  const [isLoadingLayer, setIsLoadingLayer] = useState(true);
   const [layerError, setLayerError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'regional' | 'local'>('regional');
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const satelliteProduct = getRecommendedSatelliteProduct(
+  const inGoesEast = isWithinGoesEastCoverage(
     location.latitude,
     location.longitude,
   );
-  const isGoes19 = satelliteProduct === 'G19-ABI-FD-BAND13-GRAD';
+  const effectiveMode: SatelliteMode =
+    satelliteMode === 'fire' && !inGoesEast ? 'storms' : satelliteMode;
+  const satelliteProduct = getRecommendedSatelliteProduct(
+    location.latitude,
+    location.longitude,
+    effectiveMode,
+  );
 
-  const handleRefreshLayers = useCallback(() => {
-    setIsLoadingLayers(true);
+  const handleRefreshLayer = useCallback(() => {
+    setIsLoadingLayer(true);
     setLayerError(null);
     setRefreshTick((tick) => tick + 1);
   }, []);
@@ -152,14 +128,10 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
       attributionControl: true,
     });
 
-    // Dedicated panes: basemap (200) < satellite (320) < radar (350) < markers (600)
+    // Dedicated pane above basemap tiles (200) and below markers (600)
     const satellitePane = map.createPane('satelliteOverlayPane');
-    satellitePane.style.zIndex = '320';
+    satellitePane.style.zIndex = '340';
     satellitePane.style.pointerEvents = 'none';
-
-    const radarPane = map.createPane('radarOverlayPane');
-    radarPane.style.zIndex = '350';
-    radarPane.style.pointerEvents = 'none';
 
     L.control.zoom({ position: 'topright' }).addTo(map);
 
@@ -215,10 +187,6 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
       }
       pendingCleanup.clear();
 
-      if (radarLayerRef.current) {
-        radarLayerRef.current.remove();
-        radarLayerRef.current = null;
-      }
       if (satelliteLayerRef.current) {
         satelliteLayerRef.current.remove();
         satelliteLayerRef.current = null;
@@ -248,292 +216,144 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
     }
   }, [location.latitude, location.longitude, location.name]);
 
-  // Fetch RainViewer radar + NOAA/SSEC GOES-19 satellite frames in parallel
+  // Fetch NOAA GOES-19 / Global IR satellite frames (cached; bypass on manual refresh)
   useEffect(() => {
     const controller = new AbortController();
-    const bypassCache = refreshTick > 0;
+    setIsLoadingLayer(true);
 
-    Promise.allSettled([
-      fetchRadarMaps(controller.signal, { bypassCache }),
-      fetchSatelliteMaps(satelliteProduct, controller.signal, { bypassCache }),
-    ])
-      .then(([radarResult, satResult]) => {
-        if (controller.signal.aborted) return;
-
-        let nextRadar: RadarMapsData | null = null;
-        let nextSat: SatelliteMapsData | null = null;
-        let radarErrMsg: string | null = null;
-        let satErrMsg: string | null = null;
-
-        if (radarResult.status === 'fulfilled') {
-          nextRadar = radarResult.value;
-          setRadarData(nextRadar);
-        } else if ((radarResult.reason as Error)?.name !== 'AbortError') {
-          radarErrMsg =
-            radarResult.reason instanceof Error
-              ? radarResult.reason.message
-              : 'No se pudo cargar el radar RainViewer.';
-        }
-
-        if (satResult.status === 'fulfilled') {
-          nextSat = satResult.value;
-          setSatelliteData(nextSat);
-        } else if ((satResult.reason as Error)?.name !== 'AbortError') {
-          satErrMsg =
-            satResult.reason instanceof Error
-              ? satResult.reason.message
-              : 'No se pudo cargar el satélite GOES-19.';
-        }
-
-        if (!nextRadar && !nextSat) {
-          setLayerError(
-            satErrMsg ??
-              radarErrMsg ??
-              'No se pudieron cargar las capas de satélite ni radar.',
-          );
-        } else {
-          setLayerError(null);
-        }
+    fetchSatelliteMaps(satelliteProduct, controller.signal, {
+      bypassCache: refreshTick > 0,
+    })
+      .then((data) => {
+        setSatelliteData(data);
+        setActiveIndex(Math.max(0, data.frames.length - 1));
+        setLayerError(null);
+      })
+      .catch((err: unknown) => {
+        if ((err as Error).name === 'AbortError') return;
+        setLayerError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cargar el satélite GOES-19.',
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) {
-          setIsLoadingLayers(false);
+          setIsLoadingLayer(false);
         }
       });
 
     return () => controller.abort();
   }, [refreshTick, satelliteProduct]);
 
-  // Build unified timeline according to active layer mode
-  const timeline = useMemo<{
-    frames: TimelineFrame[];
-    latestObservedIndex: number;
-  }>(() => {
-    const satFrames = satelliteData?.frames ?? [];
-    const radFrames = radarData?.frames ?? [];
-
-    if (mapMode === 'satellite') {
-      const frames: TimelineFrame[] = satFrames.map((sf) => ({
-        time: sf.time,
-        type: 'past',
-        satelliteFrame: sf,
-      }));
-      return {
-        frames,
-        latestObservedIndex: Math.max(0, frames.length - 1),
-      };
-    }
-
-    if (mapMode === 'radar') {
-      const frames: TimelineFrame[] = radFrames.map((rf) => ({
-        time: rf.time,
-        type: rf.type,
-        radarPath: rf.path,
-      }));
-      return {
-        frames,
-        latestObservedIndex: radarData?.lastPastIndex ?? Math.max(0, frames.length - 1),
-      };
-    }
-
-    // Hybrid mode: use satellite as primary timeline if radar is unavailable, otherwise align both
-    if (radFrames.length > 0) {
-      const frames: TimelineFrame[] = radFrames.map((rf) => ({
-        time: rf.time,
-        type: rf.type,
-        radarPath: rf.path,
-        satelliteFrame: findClosestSatelliteFrame(satFrames, rf.time),
-      }));
-      return {
-        frames,
-        latestObservedIndex: radarData?.lastPastIndex ?? Math.max(0, frames.length - 1),
-      };
-    }
-
-    const frames: TimelineFrame[] = satFrames.map((sf) => ({
-      time: sf.time,
-      type: 'past',
-      satelliteFrame: sf,
-    }));
-    return {
-      frames,
-      latestObservedIndex: Math.max(0, frames.length - 1),
-    };
-  }, [mapMode, radarData, satelliteData]);
-
-  // Reset to latest observed frame whenever timeline source/mode refreshes
-  useEffect(() => {
-    if (timeline.frames.length > 0) {
-      setActiveIndex(timeline.latestObservedIndex);
-    } else {
-      setActiveIndex(0);
-    }
-  }, [timeline.frames.length, timeline.latestObservedIndex, mapMode]);
-
+  const frames = satelliteData?.frames ?? [];
   const safeIndex =
-    timeline.frames.length > 0
-      ? Math.min(activeIndex, timeline.frames.length - 1)
-      : 0;
-  const currentFrame = timeline.frames[safeIndex] ?? null;
+    frames.length > 0 ? Math.min(activeIndex, frames.length - 1) : 0;
+  const currentFrame = frames[safeIndex] ?? null;
 
-  // Helper to swap a tile layer cleanly without flicker
-  const swapOverlayLayer = useCallback(
-    (
-      map: L.Map,
-      layerRef: React.MutableRefObject<L.TileLayer | null>,
-      nextLayer: L.TileLayer | null,
-    ) => {
-      const previousLayer = layerRef.current;
-
-      if (!nextLayer) {
-        if (previousLayer) {
-          previousLayer.remove();
-          layerRef.current = null;
-        }
-        return undefined;
-      }
-
-      nextLayer.addTo(map);
-      layerRef.current = nextLayer;
-
-      if (!previousLayer) return undefined;
-
-      const pendingCleanup = pendingCleanupLayersRef.current;
-      pendingCleanup.add(previousLayer);
-
-      let removed = false;
-      const removePrevious = () => {
-        if (removed) return;
-        removed = true;
-        previousLayer.remove();
-        pendingCleanup.delete(previousLayer);
-      };
-
-      nextLayer.once('load', removePrevious);
-      const fallbackTimer = window.setTimeout(removePrevious, 1200);
-
-      return () => {
-        window.clearTimeout(fallbackTimer);
-        nextLayer.off('load', removePrevious);
-        removePrevious();
-      };
-    },
-    [],
-  );
-
-  // Sync GOES-19 / Global IR satellite tile layer
+  // Swap active GOES-19 / Global IR satellite tile layer without flicker
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || !satelliteData || !currentFrame) return;
 
-    const showSatellite = mapMode === 'hybrid' || mapMode === 'satellite';
-    const satFrame = currentFrame?.satelliteFrame;
+    const previousLayer = satelliteLayerRef.current;
+    const isFireLayer =
+      satelliteData.product === 'G19-ABI-FD-fire-temperature-awips';
 
-    if (!showSatellite || !satelliteData || !satFrame) {
-      return swapOverlayLayer(map, satelliteLayerRef, null);
-    }
-
-    const nextSatLayer = L.tileLayer(
+    const nextLayer = L.tileLayer(
       buildSatelliteTileUrl(
         satelliteData.host,
         satelliteData.product,
-        satFrame.datePart,
-        satFrame.timePart,
+        currentFrame.datePart,
+        currentFrame.timePart,
       ),
       {
         pane: 'satelliteOverlayPane',
         tileSize: 256,
-        opacity: mapMode === 'satellite' ? 0.72 : 0.56,
-        maxNativeZoom: isGoes19 ? 7 : 6,
-        maxZoom: 14,
-        crossOrigin: true,
-        attribution: isGoes19
-          ? '<a href="https://realearth.ssec.wisc.edu/" target="_blank" rel="noreferrer">NOAA GOES-19 / SSEC RealEarth</a>'
-          : '<a href="https://realearth.ssec.wisc.edu/" target="_blank" rel="noreferrer">SSEC RealEarth IR Global</a>',
-      },
-    );
-
-    return swapOverlayLayer(map, satelliteLayerRef, nextSatLayer);
-  }, [mapMode, satelliteData, currentFrame?.satelliteFrame, isGoes19, swapOverlayLayer]);
-
-  // Sync RainViewer Doppler radar tile layer
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    const showRadar = mapMode === 'hybrid' || mapMode === 'radar';
-    const radarPath = currentFrame?.radarPath;
-
-    if (!showRadar || !radarData || !radarPath) {
-      return swapOverlayLayer(map, radarLayerRef, null);
-    }
-
-    const nextRadarLayer = L.tileLayer(
-      buildRadarTileUrl(radarData.host, radarPath),
-      {
-        pane: 'radarOverlayPane',
-        tileSize: 256,
-        opacity: 0.85,
-        maxNativeZoom: 7,
+        opacity: isFireLayer ? 0.72 : 0.66,
+        maxNativeZoom: satelliteData.product === 'globalir' ? 6 : 7,
         maxZoom: 14,
         crossOrigin: true,
         attribution:
-          '<a href="https://www.rainviewer.com/api.html" target="_blank" rel="noreferrer">RainViewer</a>',
+          satelliteData.product === 'globalir'
+            ? '<a href="https://realearth.ssec.wisc.edu/" target="_blank" rel="noreferrer">SSEC RealEarth IR Global</a>'
+            : '<a href="https://realearth.ssec.wisc.edu/" target="_blank" rel="noreferrer">NOAA GOES-19 / SSEC RealEarth</a>',
       },
     );
 
-    return swapOverlayLayer(map, radarLayerRef, nextRadarLayer);
-  }, [mapMode, radarData, currentFrame?.radarPath, swapOverlayLayer]);
+    nextLayer.addTo(map);
+    satelliteLayerRef.current = nextLayer;
+
+    if (!previousLayer) return;
+
+    const pendingCleanup = pendingCleanupLayersRef.current;
+    pendingCleanup.add(previousLayer);
+
+    let removed = false;
+    const removePrevious = () => {
+      if (removed) return;
+      removed = true;
+      previousLayer.remove();
+      pendingCleanup.delete(previousLayer);
+    };
+
+    nextLayer.once('load', removePrevious);
+    const fallbackTimer = window.setTimeout(removePrevious, 1200);
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      nextLayer.off('load', removePrevious);
+      removePrevious();
+    };
+  }, [satelliteData, currentFrame]);
 
   // Play / Pause animation timer
   useEffect(() => {
-    if (!isPlaying || timeline.frames.length <= 1) return;
+    if (!isPlaying || frames.length <= 1) return;
 
     const intervalId = window.setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % timeline.frames.length);
+      setActiveIndex((prev) => (prev + 1) % frames.length);
     }, 800);
 
     return () => window.clearInterval(intervalId);
-  }, [isPlaying, timeline.frames.length]);
+  }, [isPlaying, frames.length]);
 
-  const totalFrames = timeline.frames.length;
+  const totalFrames = frames.length;
   const sliderProgress =
     totalFrames > 1 ? (safeIndex / (totalFrames - 1)) * 100 : 0;
+  const isLatestObserved = totalFrames > 0 && safeIndex === totalFrames - 1;
 
-  const isNowcast = currentFrame?.type === 'nowcast';
-  const isLatestObserved =
-    totalFrames > 0 && safeIndex === timeline.latestObservedIndex;
-
-  const satelliteSourceLabel = isGoes19
-    ? 'GOES-19 (NOAA/SSEC)'
-    : 'IR Global (SSEC)';
-  const sourceSubtitle =
-    mapMode === 'hybrid'
-      ? `${satelliteSourceLabel} + RainViewer`
-      : mapMode === 'satellite'
-        ? `Satélite ${satelliteSourceLabel}`
-        : 'Radar Doppler · RainViewer';
+  const isFireView = effectiveMode === 'fire';
+  const sourceSubtitle = inGoesEast
+    ? isFireView
+      ? 'GOES-19 Fuego RGB · NOAA / SSEC RealEarth'
+      : 'GOES-19 Tormentas IR · NOAA / SSEC RealEarth'
+    : 'Satélite IR Global · SSEC RealEarth';
 
   return (
     <section
       id="radar-map-section"
-      aria-label="Mapa satelital y radar de lluvia interactivo"
+      aria-label="Mapa satelital GOES-19 en vivo"
       className="flex flex-col overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/70 shadow-xl shadow-slate-950/50"
     >
       <div className="flex flex-col gap-2.5 border-b border-slate-800/80 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20">
-            {mapMode === 'satellite' ? (
-              <Satellite className="h-4 w-4" />
-            ) : mapMode === 'hybrid' ? (
-              <Layers className="h-4 w-4" />
+          <div
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1 ${
+              isFireView
+                ? 'bg-amber-500/12 text-amber-400 ring-amber-500/25'
+                : 'bg-sky-500/12 text-sky-400 ring-sky-500/20'
+            }`}
+          >
+            {isFireView ? (
+              <Flame className="h-4 w-4" />
             ) : (
-              <Radio className="h-4 w-4" />
+              <Satellite className="h-4 w-4" />
             )}
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-100 sm:text-base">
-              Satélite y Radar de Lluvia
+              Satélite en Vivo (GOES-19)
             </h2>
             <p className="truncate text-xs text-slate-400" title={sourceSubtitle}>
               {sourceSubtitle}
@@ -542,55 +362,49 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-1.5 sm:shrink-0 sm:justify-end sm:gap-2">
-          {/* Layer Source Switcher: Hybrid (GOES-19 + Radar) / Satellite / Radar */}
-          <div
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-950/75 p-0.5 text-[11px]"
-            role="group"
-            aria-label="Capa meteorológica del mapa"
-          >
-            <button
-              type="button"
-              id="map-layer-hybrid-btn"
-              onClick={() => setMapMode('hybrid')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
-                mapMode === 'hybrid'
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Combina satélite infrarrojo GOES-19 (cobertura total) con radar Doppler RainViewer"
+          {/* GOES-19 Product Switcher: Storms IR vs Fire Temperature RGB */}
+          {inGoesEast && (
+            <div
+              className="inline-flex rounded-lg border border-slate-800 bg-slate-950/75 p-0.5 text-[11px]"
+              role="group"
+              aria-label="Capa satelital GOES-19"
             >
-              <Layers className="h-3 w-3" />
-              <span>Híbrido</span>
-            </button>
-            <button
-              type="button"
-              id="map-layer-satellite-btn"
-              onClick={() => setMapMode('satellite')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
-                mapMode === 'satellite'
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Solo satélite infrarrojo GOES-19 (ideal cuando el radar local no tiene cobertura)"
-            >
-              <Satellite className="h-3 w-3" />
-              <span>Satélite</span>
-            </button>
-            <button
-              type="button"
-              id="map-layer-radar-btn"
-              onClick={() => setMapMode('radar')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
-                mapMode === 'radar'
-                  ? 'bg-indigo-500/20 text-indigo-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="Solo radar Doppler RainViewer"
-            >
-              <Radio className="h-3 w-3" />
-              <span>Radar</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                id="sat-mode-storms-btn"
+                onClick={() => {
+                  setIsPlaying(false);
+                  setSatelliteMode('storms');
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                  !isFireView
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Infrarrojo Banda 13: nubes de lluvia y núcleos de tormenta cada 10 min"
+              >
+                <CloudLightning className="h-3 w-3" />
+                <span>Tormentas</span>
+              </button>
+              <button
+                type="button"
+                id="sat-mode-fire-btn"
+                onClick={() => {
+                  setIsPlaying(false);
+                  setSatelliteMode('fire');
+                }}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                  isFireView
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Temperatura de Fuego RGB (GOES-19): resalta focos intensos de calor"
+              >
+                <Flame className="h-3 w-3" />
+                <span>Fuego</span>
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5">
             {/* Quick Regional vs Local Zoom Switcher */}
@@ -608,7 +422,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                     ? 'bg-sky-500/20 text-sky-300'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
-                title="Vista regional de precipitaciones"
+                title="Vista regional"
               >
                 <Globe2 className="h-3 w-3" />
                 <span className="hidden sm:inline">Región</span>
@@ -632,14 +446,14 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
             <button
               type="button"
               id="radar-refresh-btn"
-              onClick={handleRefreshLayers}
-              disabled={isLoadingLayers}
+              onClick={handleRefreshLayer}
+              disabled={isLoadingLayer}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
-              title="Actualizar frames de satélite y radar"
-              aria-label="Actualizar frames de satélite y radar"
+              title="Actualizar frames del satélite GOES-19"
+              aria-label="Actualizar frames del satélite GOES-19"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isLoadingLayers ? 'animate-spin text-sky-400' : ''}`}
+                className={`h-3.5 w-3.5 ${isLoadingLayer ? 'animate-spin text-sky-400' : ''}`}
               />
             </button>
           </div>
@@ -659,45 +473,43 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
           <div className="inline-flex max-w-full items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/82 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur-md">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
-                isNowcast
-                  ? 'bg-indigo-400'
-                  : isLatestObserved
-                    ? 'bg-sky-400'
-                    : 'bg-slate-400'
+                isLatestObserved
+                  ? isFireView
+                    ? 'bg-amber-400'
+                    : 'bg-sky-400'
+                  : 'bg-slate-400'
               }`}
             />
             <span className="truncate font-medium">{location.name}</span>
           </div>
 
-          {/* Dynamic precipitation / cloud-top intensity legends */}
-          {(mapMode === 'hybrid' || mapMode === 'satellite') && (
+          {/* Dynamic GOES-19 intensity legend */}
+          {isFireView ? (
+            <div
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800/80 bg-slate-950/78 px-2.5 py-1 text-[10px] text-slate-300 backdrop-blur-md"
+              title="GOES-19 Fire Temperature RGB: tonos rojo, naranja y amarillo brillante indican focos de calor intensos"
+            >
+              <span className="text-slate-400">Calor RGB:</span>
+              <span>Moderado</span>
+              <span className="h-1.5 w-16 rounded-full bg-gradient-to-r from-rose-600 via-amber-400 to-yellow-100" />
+              <span>Foco intenso</span>
+            </div>
+          ) : (
             <div
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800/80 bg-slate-950/78 px-2.5 py-1 text-[10px] text-slate-300 backdrop-blur-md"
               title="Temperatura de topes nubosos GOES-19 Banda 13: azul/verde indica nubes de lluvia, amarillo/rojo tormentas intensas"
             >
               <span className="text-slate-400">
-                {isGoes19 ? 'GOES-19:' : 'Sat IR:'}
+                {inGoesEast ? 'GOES-19:' : 'IR Global:'}
               </span>
               <span>Nube</span>
               <span className="h-1.5 w-16 rounded-full bg-gradient-to-r from-sky-500 via-emerald-400 via-yellow-400 to-rose-500" />
               <span>Tormenta</span>
             </div>
           )}
-
-          {(mapMode === 'hybrid' || mapMode === 'radar') && (
-            <div
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800/80 bg-slate-950/78 px-2.5 py-1 text-[10px] text-slate-300 backdrop-blur-md"
-              title="Escala de reflectividad del radar Doppler RainViewer"
-            >
-              <span className="text-slate-400">Radar:</span>
-              <span>Débil</span>
-              <span className="h-1.5 w-14 rounded-full bg-gradient-to-r from-sky-400 via-amber-400 to-rose-500" />
-              <span>Intensa</span>
-            </div>
-          )}
         </div>
 
-        {/* Floating radar/satellite playback dock (positioned safely above Leaflet attribution) */}
+        {/* Floating satellite playback dock (positioned safely above Leaflet attribution) */}
         <div className="pointer-events-none absolute inset-x-2.5 bottom-7 z-[400] sm:inset-x-4 sm:bottom-6">
           <div className="pointer-events-auto mx-auto max-w-2xl rounded-2xl border border-slate-700/75 bg-slate-950/88 px-3 py-2.5 shadow-2xl shadow-slate-950/80 backdrop-blur-md sm:px-4 sm:py-3">
             {layerError ? (
@@ -708,7 +520,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={handleRefreshLayers}
+                  onClick={handleRefreshLayer}
                   className="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-100 hover:bg-slate-700"
                 >
                   Reintentar
@@ -716,7 +528,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
-                {/* Row 1: playback buttons + current frame timestamp + type badge */}
+                {/* Row 1: playback buttons + current frame timestamp + badge */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <button
@@ -724,11 +536,15 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                       id="radar-play-pause-btn"
                       disabled={totalFrames <= 1}
                       onClick={() => setIsPlaying((prev) => !prev)}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500 text-slate-950 shadow-md shadow-sky-500/25 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9"
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-950 shadow-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9 ${
+                        isFireView
+                          ? 'bg-amber-400 shadow-amber-500/25 hover:bg-amber-300'
+                          : 'bg-sky-500 shadow-sky-500/25 hover:bg-sky-400'
+                      }`}
                       aria-label={
                         isPlaying
-                          ? 'Pausar animación del mapa'
-                          : 'Reproducir animación del mapa'
+                          ? 'Pausar animación satelital'
+                          : 'Reproducir animación satelital'
                       }
                     >
                       {isPlaying ? (
@@ -774,18 +590,14 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                       <>
                         <span
                           className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                            isNowcast
-                              ? 'bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/30'
-                              : isLatestObserved
-                                ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/30'
-                                : 'bg-slate-800 text-slate-300'
+                            isLatestObserved
+                              ? isFireView
+                                ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30'
+                                : 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/30'
+                              : 'bg-slate-800 text-slate-300'
                           }`}
                         >
-                          {isNowcast
-                            ? 'Pronóstico'
-                            : isLatestObserved
-                              ? 'Reciente'
-                              : 'Pasado'}
+                          {isLatestObserved ? 'Reciente' : 'Pasado'}
                         </span>
                         <span
                           id="radar-frame-time"
@@ -796,7 +608,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                       </>
                     ) : (
                       <span className="text-xs text-slate-400">
-                        Cargando satélite y radar...
+                        Cargando satélite GOES-19...
                       </span>
                     )}
                   </div>
@@ -805,8 +617,8 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                 {/* Row 2: timeline range slider */}
                 <div className="flex items-center gap-2.5">
                   <span className="font-mono-nums hidden text-[11px] text-slate-500 sm:inline">
-                    {timeline.frames[0]
-                      ? formatUnixTime(timeline.frames[0].time, timezone)
+                    {frames[0]
+                      ? formatUnixTime(frames[0].time, timezone)
                       : '--:--'}
                   </span>
                   <input
@@ -821,10 +633,10 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                       setIsPlaying(false);
                       setActiveIndex(Number(e.target.value));
                     }}
-                    aria-label="Línea de tiempo del satélite y radar"
+                    aria-label="Línea de tiempo satelital GOES-19"
                     className="radar-slider h-5 w-full min-w-0 flex-1"
                     style={{
-                      background: `linear-gradient(to right, ${isNowcast ? '#6366f1' : '#0ea5e9'} 0%, ${isNowcast ? '#6366f1' : '#0ea5e9'} ${sliderProgress}%, rgba(51, 65, 85, 0.85) ${sliderProgress}%, rgba(51, 65, 85, 0.85) 100%)`,
+                      background: `linear-gradient(to right, ${isFireView ? '#f59e0b' : '#0ea5e9'} 0%, ${isFireView ? '#f59e0b' : '#0ea5e9'} ${sliderProgress}%, rgba(51, 65, 85, 0.85) ${sliderProgress}%, rgba(51, 65, 85, 0.85) 100%)`,
                       borderRadius: '9999px',
                       height: '6px',
                     }}

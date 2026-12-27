@@ -8,17 +8,23 @@ import {
   Download,
   Droplets,
   ExternalLink,
+  Flame,
   HeartHandshake,
+  LayoutGrid,
   MapPin,
+  PhoneCall,
   RefreshCw,
   Share,
+  Sun,
   Thermometer,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CitySearch } from './components/CitySearch';
-import { MetricCard } from './components/MetricCard';
+import { EmergencyAssistPanel } from './components/EmergencyAssistPanel';
+import { MetricCard, type MetricAccent } from './components/MetricCard';
 import { RadarMap } from './components/RadarMap';
 import { TrendChart } from './components/TrendChart';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -35,6 +41,8 @@ import {
   DEFAULT_LOCATION,
   fetchWeatherForecast,
   type CityLocation,
+  type CurrentWeather,
+  type FireRiskLevel,
   type WeatherForecastData,
 } from './services/weatherApi';
 
@@ -56,11 +64,19 @@ function describeHumidity(humidity: number): string {
   return 'Ambiente seco';
 }
 
-function describeWind(speed: number): string {
-  if (speed >= 40) return 'Viento fuerte';
-  if (speed >= 20) return 'Viento moderado';
-  if (speed >= 8) return 'Brisa ligera';
-  return 'Viento en calma';
+function describeWind(speed: number, gusts: number): string {
+  const base =
+    speed >= 40
+      ? 'Viento fuerte'
+      : speed >= 20
+        ? 'Viento moderado'
+        : speed >= 8
+          ? 'Brisa ligera'
+          : 'Viento en calma';
+  if (gusts >= speed + 10) {
+    return `${base} · Ráf. ${Math.round(gusts)} km/h`;
+  }
+  return base;
 }
 
 function describeWmoPrecipitation(weatherCode: number): string | null {
@@ -103,11 +119,62 @@ function describePrecipitation(
   return status;
 }
 
+function describeUvLevel(uv: number): string {
+  if (uv >= 11) return 'Extremo';
+  if (uv >= 8) return 'Muy alto';
+  if (uv >= 6) return 'Alto';
+  if (uv >= 3) return 'Moderado';
+  return 'Bajo';
+}
+
+function getUvAccent(uv: number): MetricAccent {
+  if (uv >= 8) return 'rose';
+  if (uv >= 3) return 'amber';
+  return 'sky';
+}
+
+function describeSolarRadiation(current: CurrentWeather): string {
+  const level = describeUvLevel(current.uvIndex);
+  const parts = [`${level} · ${current.shortwaveRadiation} W/m²`];
+  if (current.uvIndexMax !== null && current.uvIndexMax > 0) {
+    parts.push(`Máx ${current.uvIndexMax.toFixed(1)}`);
+  }
+  return parts.join(' · ');
+}
+
+function getFireAccent(level: FireRiskLevel): MetricAccent {
+  if (level === 'extremo' || level === 'muy_alto') return 'rose';
+  if (level === 'alto' || level === 'moderado') return 'amber';
+  return 'emerald';
+}
+
+function describeFireRisk(current: CurrentWeather): string {
+  if (current.fireRisk.rule303030Active) {
+    return `Regla 30-30-30 · VPD ${current.vapourPressureDeficit.toFixed(1)} kPa`;
+  }
+  return `Índice ${current.fireRisk.score}/100 · VPD ${current.vapourPressureDeficit.toFixed(1)} kPa`;
+}
+
 function formatCurrentObservation(isoTime: string): string {
   const [datePart, timePart] = isoTime.split('T');
   if (!datePart || !timePart) return isoTime;
   const [, month, day] = datePart.split('-');
   return `${day}/${month} · ${timePart.slice(0, 5)}`;
+}
+
+const UI_MODE_STORAGE_KEY = 'meteo_radar_ui_mode_v1';
+
+type UiMode = 'simple' | 'full';
+
+function loadUiMode(): UiMode {
+  try {
+    if (typeof window === 'undefined') return 'full';
+    const saved = window.localStorage.getItem(UI_MODE_STORAGE_KEY);
+    if (saved === 'simple' || saved === 'full') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'full';
 }
 
 export function App() {
@@ -123,6 +190,21 @@ export function App() {
 
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(loadAlertsEnabled);
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
+  const [uiMode, setUiMode] = useState<UiMode>(loadUiMode);
+
+  const handleSetUiMode = useCallback((mode: UiMode) => {
+    setUiMode(mode);
+    try {
+      window.localStorage.setItem(UI_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleJumpToEmergency = useCallback(() => {
+    const el = document.getElementById('official-emergency-panel');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
 
   const {
     canInstall,
@@ -308,6 +390,53 @@ export function App() {
             />
 
             <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              {/* Simple vs Complete UI Switcher */}
+              <div
+                className="inline-flex rounded-xl border border-slate-800 bg-slate-900/90 p-0.5 text-xs"
+                role="group"
+                aria-label="Modo de vista"
+              >
+                <button
+                  type="button"
+                  id="ui-mode-simple-btn"
+                  onClick={() => handleSetUiMode('simple')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 font-medium transition-colors ${
+                    uiMode === 'simple'
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Vista rápida y simple: datos clave, emergencias en 1 toque y satélite"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Simple</span>
+                </button>
+                <button
+                  type="button"
+                  id="ui-mode-full-btn"
+                  onClick={() => handleSetUiMode('full')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 font-medium transition-colors ${
+                    uiMode === 'full'
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Vista completa: 6 métricas, satélite GOES-19, gráfico 48h y canales oficiales"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Completa</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                id="header-sos-btn"
+                onClick={handleJumpToEmergency}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2.5 text-xs font-semibold text-rose-200 transition-colors hover:border-rose-400/60 hover:bg-rose-500/25"
+                title="Ir directo a teléfonos de emergencia y canales oficiales"
+              >
+                <PhoneCall className="h-3.5 w-3.5 text-rose-400" />
+                <span>Ayuda</span>
+              </button>
+
               {!isDefaultCity && (
                 <button
                   type="button"
@@ -449,26 +578,32 @@ export function App() {
             </div>
           )}
 
-          {/* Active Weather Advisory Banner (when rain/wind/extreme heat detected) */}
+          {/* Active Weather Advisory Banner (rain/storm/fire/UV/wind/heat) */}
           {activeAlert && !error && (
             <div
               id="active-weather-alert"
               role="status"
               className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-xs sm:items-center sm:text-sm ${
-                activeAlert.severity === 'rain'
-                  ? 'border-indigo-500/35 bg-indigo-950/35 text-indigo-100'
-                  : activeAlert.severity === 'heat'
-                    ? 'border-amber-500/35 bg-amber-950/30 text-amber-100'
-                    : 'border-sky-500/35 bg-sky-950/35 text-sky-100'
+                activeAlert.severity === 'fire'
+                  ? 'border-rose-500/40 bg-rose-950/35 text-rose-100'
+                  : activeAlert.severity === 'rain'
+                    ? 'border-indigo-500/35 bg-indigo-950/35 text-indigo-100'
+                    : activeAlert.severity === 'heat' ||
+                        activeAlert.severity === 'uv'
+                      ? 'border-amber-500/35 bg-amber-950/30 text-amber-100'
+                      : 'border-sky-500/35 bg-sky-950/35 text-sky-100'
               }`}
             >
               <AlertTriangle
                 className={`mt-0.5 h-4 w-4 shrink-0 sm:mt-0 ${
-                  activeAlert.severity === 'rain'
-                    ? 'text-indigo-400'
-                    : activeAlert.severity === 'heat'
-                      ? 'text-amber-400'
-                      : 'text-sky-400'
+                  activeAlert.severity === 'fire'
+                    ? 'text-rose-400'
+                    : activeAlert.severity === 'rain'
+                      ? 'text-indigo-400'
+                      : activeAlert.severity === 'heat' ||
+                          activeAlert.severity === 'uv'
+                        ? 'text-amber-400'
+                        : 'text-sky-400'
                 }`}
               />
               <div className="min-w-0">
@@ -478,10 +613,12 @@ export function App() {
             </div>
           )}
 
-          {/* Current Metrics Row */}
+          {/* Current Metrics Grid (Simple: 4 essential cards | Full: 6 cards in 3x2) */}
           <section
             aria-label="Condiciones actuales"
-            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+            className={`grid grid-cols-2 gap-3 sm:gap-4 ${
+              uiMode === 'simple' ? 'lg:grid-cols-4' : 'md:grid-cols-3'
+            }`}
           >
             <MetricCard
               id="metric-temperature"
@@ -493,42 +630,49 @@ export function App() {
               sublabel={
                 forecast
                   ? describeTemperature(forecast.current.temperature)
-                  : 'Consultando sensor...'
+                  : 'Consultando modelo...'
               }
               icon={Thermometer}
               accent="sky"
               loading={isLoading && !forecast}
             />
 
-            <MetricCard
-              id="metric-humidity"
-              label="Humedad"
-              value={forecast ? String(forecast.current.humidity) : '--'}
-              unit="%"
-              sublabel={
-                forecast
-                  ? describeHumidity(forecast.current.humidity)
-                  : 'Consultando humedad...'
-              }
-              icon={Droplets}
-              accent="indigo"
-              loading={isLoading && !forecast}
-            />
+            {uiMode === 'full' && (
+              <MetricCard
+                id="metric-humidity"
+                label="Humedad"
+                value={forecast ? String(forecast.current.humidity) : '--'}
+                unit="%"
+                sublabel={
+                  forecast
+                    ? describeHumidity(forecast.current.humidity)
+                    : 'Consultando humedad...'
+                }
+                icon={Droplets}
+                accent="indigo"
+                loading={isLoading && !forecast}
+              />
+            )}
 
-            <MetricCard
-              id="metric-wind"
-              label="Viento"
-              value={forecast ? forecast.current.windSpeed.toFixed(1) : '--'}
-              unit="km/h"
-              sublabel={
-                forecast
-                  ? describeWind(forecast.current.windSpeed)
-                  : 'Consultando viento...'
-              }
-              icon={Wind}
-              accent="sky"
-              loading={isLoading && !forecast}
-            />
+            {uiMode === 'full' && (
+              <MetricCard
+                id="metric-wind"
+                label="Viento"
+                value={forecast ? forecast.current.windSpeed.toFixed(1) : '--'}
+                unit="km/h"
+                sublabel={
+                  forecast
+                    ? describeWind(
+                        forecast.current.windSpeed,
+                        forecast.current.windGusts,
+                      )
+                    : 'Consultando viento...'
+                }
+                icon={Wind}
+                accent="sky"
+                loading={isLoading && !forecast}
+              />
+            )}
 
             <MetricCard
               id="metric-precipitation"
@@ -552,25 +696,91 @@ export function App() {
               accent="indigo"
               loading={isLoading && !forecast}
             />
+
+            <MetricCard
+              id="metric-solar-uv"
+              label="Radiación / UV"
+              value={forecast ? forecast.current.uvIndex.toFixed(1) : '--'}
+              unit="UV"
+              sublabel={
+                forecast
+                  ? describeSolarRadiation(forecast.current)
+                  : 'Consultando radiación...'
+              }
+              icon={Sun}
+              accent={
+                forecast ? getUvAccent(forecast.current.uvIndex) : 'amber'
+              }
+              loading={isLoading && !forecast}
+            />
+
+            <MetricCard
+              id="metric-fire-risk"
+              label="Riesgo Incendio"
+              value={forecast ? forecast.current.fireRisk.label : '--'}
+              unit=""
+              sublabel={
+                forecast
+                  ? describeFireRisk(forecast.current)
+                  : 'Evaluando sequedad...'
+              }
+              icon={Flame}
+              accent={
+                forecast
+                  ? getFireAccent(forecast.current.fireRisk.level)
+                  : 'emerald'
+              }
+              loading={isLoading && !forecast}
+            />
           </section>
 
-          {/* Radar & 48h Trends Grid */}
-          <div className="grid grid-cols-1 gap-5 sm:gap-6 xl:grid-cols-12">
-            <div className="xl:col-span-7">
+          {uiMode === 'simple' ? (
+            <>
+              {/* In Simple mode, surface Emergency & Official Channels immediately for urgent phone access */}
+              <EmergencyAssistPanel location={selectedCity} />
+
               <RadarMap
                 location={selectedCity}
                 timezone={forecast?.timezone ?? selectedCity.timezone}
               />
-            </div>
 
-            <div className="xl:col-span-5">
-              <TrendChart
-                data={forecast?.hourly48h ?? []}
-                loading={isLoading && !forecast}
-                timezoneAbbreviation={forecast?.timezoneAbbreviation}
-              />
-            </div>
-          </div>
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => handleSetUiMode('full')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-sky-500/40 hover:bg-slate-800 hover:text-sky-300"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 text-sky-400" />
+                  <span>
+                    Ver panel completo (Humedad, Viento y gráfico de 48 horas)
+                  </span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* GOES-19 Satellite & 48h Trends Grid */}
+              <div className="grid grid-cols-1 gap-5 sm:gap-6 xl:grid-cols-12">
+                <div className="xl:col-span-7">
+                  <RadarMap
+                    location={selectedCity}
+                    timezone={forecast?.timezone ?? selectedCity.timezone}
+                  />
+                </div>
+
+                <div className="xl:col-span-5">
+                  <TrendChart
+                    data={forecast?.hourly48h ?? []}
+                    loading={isLoading && !forecast}
+                    timezoneAbbreviation={forecast?.timezoneAbbreviation}
+                  />
+                </div>
+              </div>
+
+              {/* Official State Channels & Emergency Assistance Module */}
+              <EmergencyAssistPanel location={selectedCity} />
+            </>
+          )}
         </main>
 
         {/* Footer: Social Responsibility Card + Open Data Attribution */}
@@ -602,7 +812,8 @@ export function App() {
                     ApplicandoLA
                   </a>{' '}
                   (Software, Automatización e IA · Paraguay) para facilitar el
-                  acceso rápido al clima, satélite GOES-19 y radar de lluvia.
+                  acceso rápido al clima, radiación UV, satélite GOES-19 y
+                  canales oficiales de emergencia.
                 </p>
               </div>
             </div>
@@ -621,7 +832,7 @@ export function App() {
 
           <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-800/70 pt-4 text-xs text-slate-500 sm:flex-row">
             <p className="text-center sm:text-left">
-              Datos climáticos (modelo) por{' '}
+              Clima, UV e índices (modelo) por{' '}
               <a
                 href="https://open-meteo.com/"
                 target="_blank"
@@ -630,7 +841,7 @@ export function App() {
               >
                 Open-Meteo
               </a>{' '}
-              · Satélite GOES-19 por{' '}
+              · Satélite GOES-19 (Tormentas IR y Fuego RGB) por{' '}
               <a
                 href="https://realearth.ssec.wisc.edu/"
                 target="_blank"
@@ -638,15 +849,6 @@ export function App() {
                 className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
               >
                 NOAA / SSEC RealEarth
-              </a>{' '}
-              · Radar Doppler por{' '}
-              <a
-                href="https://www.rainviewer.com/"
-                target="_blank"
-                rel="noreferrer"
-                className="text-slate-400 underline-offset-2 hover:text-sky-400 hover:underline"
-              >
-                RainViewer
               </a>{' '}
               · Mapa base{' '}
               <a

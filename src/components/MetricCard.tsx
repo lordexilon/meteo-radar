@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 
+export type MetricAccent = 'sky' | 'indigo' | 'amber' | 'rose' | 'emerald';
+
 export interface MetricCardProps {
   id: string;
   label: string;
@@ -7,9 +9,32 @@ export interface MetricCardProps {
   unit: string;
   sublabel: string;
   icon: LucideIcon;
-  accent?: 'sky' | 'indigo';
+  accent?: MetricAccent;
   loading?: boolean;
 }
+
+const ACCENT_STYLES: Record<MetricAccent, { icon: string; unit: string }> = {
+  sky: {
+    icon: 'bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20',
+    unit: 'text-sky-400/90',
+  },
+  indigo: {
+    icon: 'bg-indigo-500/12 text-indigo-400 ring-1 ring-indigo-500/20',
+    unit: 'text-indigo-400/90',
+  },
+  amber: {
+    icon: 'bg-amber-500/12 text-amber-400 ring-1 ring-amber-500/25',
+    unit: 'text-amber-400/90',
+  },
+  rose: {
+    icon: 'bg-rose-500/12 text-rose-400 ring-1 ring-rose-500/25',
+    unit: 'text-rose-400/90',
+  },
+  emerald: {
+    icon: 'bg-emerald-500/12 text-emerald-400 ring-1 ring-emerald-500/25',
+    unit: 'text-emerald-400/90',
+  },
+};
 
 export function MetricCard({
   id,
@@ -21,13 +46,7 @@ export function MetricCard({
   accent = 'sky',
   loading = false,
 }: MetricCardProps) {
-  const iconToneClass =
-    accent === 'indigo'
-      ? 'bg-indigo-500/12 text-indigo-400 ring-1 ring-indigo-500/20'
-      : 'bg-sky-500/12 text-sky-400 ring-1 ring-sky-500/20';
-
-  const unitToneClass =
-    accent === 'indigo' ? 'text-indigo-400/90' : 'text-sky-400/90';
+  const styles = ACCENT_STYLES[accent];
 
   return (
     <article
@@ -35,11 +54,11 @@ export function MetricCard({
       className="group relative flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-slate-900/75 p-4 shadow-lg shadow-slate-950/40 backdrop-blur-sm transition-colors duration-200 hover:border-slate-700/90 hover:bg-slate-900/90 sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium tracking-wide text-slate-400 uppercase">
+        <span className="truncate text-xs font-medium tracking-wide text-slate-400 uppercase">
           {label}
         </span>
         <div
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${iconToneClass}`}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${styles.icon}`}
           aria-hidden="true"
         >
           <Icon className="h-4 w-4" />
@@ -54,12 +73,14 @@ export function MetricCard({
       ) : (
         <div className="mt-3">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-mono-nums text-2xl font-semibold tracking-tight text-slate-50 sm:text-3xl">
+            <span className="font-mono-nums truncate text-2xl font-semibold tracking-tight text-slate-50 sm:text-3xl">
               {value}
             </span>
-            <span className={`text-sm font-medium ${unitToneClass}`}>
-              {unit}
-            </span>
+            {unit && (
+              <span className={`shrink-0 text-sm font-medium ${styles.unit}`}>
+                {unit}
+              </span>
+            )}
           </div>
           <p className="mt-1.5 truncate text-xs text-slate-400" title={sublabel}>
             {sublabel}

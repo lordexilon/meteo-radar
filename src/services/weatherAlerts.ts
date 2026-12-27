@@ -2,7 +2,7 @@ import type { CityLocation, WeatherForecastData } from './weatherApi';
 
 export interface WeatherAlert {
   id: string;
-  severity: 'rain' | 'wind' | 'heat';
+  severity: 'rain' | 'wind' | 'heat' | 'fire' | 'uv';
   title: string;
   body: string;
 }
@@ -71,6 +71,18 @@ export function evaluateWeatherAlerts(
     };
   }
 
+  if (
+    current.fireRisk.level === 'extremo' ||
+    current.fireRisk.level === 'muy_alto'
+  ) {
+    return {
+      id: `${city.id}:fire-risk`,
+      severity: 'fire',
+      title: `Riesgo de incendio ${current.fireRisk.label.toLowerCase()} en ${shortName}`,
+      body: `Condiciones muy secas (${current.temperature.toFixed(1)} °C, ${current.humidity}% HR, ráfagas ${current.windGusts.toFixed(0)} km/h, VPD ${current.vapourPressureDeficit.toFixed(1)} kPa). Evita quemas y consulta INFONA.`,
+    };
+  }
+
   const next3h = hourly48h.slice(0, 3);
   const peakRainHour = next3h.reduce<(typeof next3h)[number] | null>(
     (best, point) =>
@@ -85,16 +97,25 @@ export function evaluateWeatherAlerts(
       id: `${city.id}:rain-soon`,
       severity: 'rain',
       title: `Probabilidad alta de lluvia en ${shortName}`,
-      body: `${peakRainHour.precipitationProbability}% de probabilidad hacia las ${peakRainHour.label}. Revisa el radar en vivo.`,
+      body: `${peakRainHour.precipitationProbability}% de probabilidad hacia las ${peakRainHour.label}. Revisa el satélite GOES-19 en vivo.`,
     };
   }
 
-  if (current.windSpeed >= 40) {
+  if (current.windGusts >= 45 || current.windSpeed >= 40) {
     return {
       id: `${city.id}:wind-strong`,
       severity: 'wind',
       title: `Viento fuerte en ${shortName}`,
-      body: `Ráfagas actuales de ${current.windSpeed.toFixed(1)} km/h.`,
+      body: `Viento de ${current.windSpeed.toFixed(1)} km/h con ráfagas de hasta ${current.windGusts.toFixed(0)} km/h.`,
+    };
+  }
+
+  if (current.uvIndex >= 8) {
+    return {
+      id: `${city.id}:uv-high`,
+      severity: 'uv',
+      title: `Radiación UV ${current.uvIndex >= 11 ? 'extrema' : 'muy alta'} en ${shortName}`,
+      body: `Índice UV actual de ${current.uvIndex.toFixed(1)} (${current.shortwaveRadiation} W/m²). Usa protección solar y evita exposición prolongada.`,
     };
   }
 

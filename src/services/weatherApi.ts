@@ -22,11 +22,28 @@ export const DEFAULT_LOCATION: CityLocation = {
   timezone: 'America/Asuncion',
 };
 
+export type FireRiskLevel =
+  | 'bajo'
+  | 'moderado'
+  | 'alto'
+  | 'muy_alto'
+  | 'extremo';
+
+export interface FireRiskEstimate {
+  /** Normalized 0-100 meteorological fire weather score (Chandler Burning Index + wind/VPD/rain damping). */
+  score: number;
+  level: FireRiskLevel;
+  label: string;
+  /** True when classic 30-30-30 dry/hot/windy rule is active (T>=30°C, RH<=30%, gusts>=30 km/h). */
+  rule303030Active: boolean;
+}
+
 export interface CurrentWeather {
   time: string;
   temperature: number;
   humidity: number;
   windSpeed: number;
+  windGusts: number;
   /** Raw precipitation in mm during Open-Meteo's current interval (typically 15 minutes). */
   precipitation: number;
   /** Duration in minutes of Open-Meteo's current interval (defaults to 15). */
@@ -37,6 +54,20 @@ export interface CurrentWeather {
   weatherCode: number;
   /** Model-estimated total precipitation for today in mm. */
   todayPrecipitationSum: number | null;
+  /** Current UV index (WHO scale). */
+  uvIndex: number;
+  /** Today's peak UV index. */
+  uvIndexMax: number | null;
+  /** Current global horizontal shortwave solar radiation in W/m². */
+  shortwaveRadiation: number;
+  /** Estimated sunshine hours for today. */
+  sunshineHours: number | null;
+  /** Vapour Pressure Deficit in kPa (atmospheric dryness driver for fire weather). */
+  vapourPressureDeficit: number;
+  /** Surface soil moisture (0-1 cm) in m³/m³, if available. */
+  soilMoistureSurface: number | null;
+  /** Meteorological fire risk index derived from Open-Meteo variables. */
+  fireRisk: FireRiskEstimate;
 }
 
 export interface HourlyPoint {
@@ -46,6 +77,8 @@ export interface HourlyPoint {
   fullDateLabel: string;
   temperature: number;
   precipitationProbability: number;
+  /** Model-estimated precipitation amount for this hour in mm/h. */
+  precipitationMm: number;
 }
 
 export interface WeatherForecastData {
@@ -57,20 +90,10 @@ export interface WeatherForecastData {
   hourly48h: HourlyPoint[];
 }
 
-export interface RadarFrame {
-  time: number;
-  path: string;
-  type: 'past' | 'nowcast';
-}
-
-export interface RadarMapsData {
-  host: string;
-  generated: number;
-  frames: RadarFrame[];
-  lastPastIndex: number;
-}
-
-export type SatelliteProduct = 'G19-ABI-FD-BAND13-GRAD' | 'globalir';
+export type SatelliteProduct =
+  | 'G19-ABI-FD-BAND13-GRAD'
+  | 'G19-ABI-FD-fire-temperature-awips'
+  | 'globalir';
 
 export interface SatelliteFrame {
   time: number;
@@ -96,17 +119,25 @@ interface OpenMeteoForecastResponse {
     temperature_2m: number;
     relative_humidity_2m: number;
     wind_speed_10m: number;
+    wind_gusts_10m?: number;
     precipitation: number;
     weather_code?: number;
+    uv_index?: number;
+    shortwave_radiation?: number;
+    vapour_pressure_deficit?: number;
+    soil_moisture_0_to_1cm?: number;
   };
   hourly: {
     time: string[];
     temperature_2m: number[];
     precipitation_probability: number[];
+    precipitation?: number[];
   };
   daily?: {
     time?: string[];
     precipitation_sum?: number[];
+    uv_index_max?: number[];
+    sunshine_duration?: number[];
   };
 }
 
@@ -123,22 +154,9 @@ interface OpenMeteoGeocodingResponse {
   }>;
 }
 
-interface RainViewerApiResponse {
-  version: string;
-  generated: number;
-  host: string;
-  radar?: {
-    past?: Array<{ time: number; path: string }>;
-    nowcast?: Array<{ time: number; path: string }>;
-  };
-}
-
-type SatelliteApiResponse =
-  | SatelliteMapsData
-  | Record<string, string[]>;
+type SatelliteApiResponse = SatelliteMapsData | Record<string, string[]>;
 
 const FORECAST_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const RADAR_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes
 const SATELLITE_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes
 const GEOCODE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -197,6 +215,91 @@ function formatHourlyLabels(isoString: string): {
 }
 
 /**
+ * Computes a meteorological fire-weather danger estimate (0-100) from Open-Meteo model variables
+ * using the Chandler Burning Index (CBI) adjusted for wind gusts, vapour pressure deficit (VPD),
+ * and active/recent precipitation damping.
+ */
+export function computeFireRiskEstimate(params: {
+  temperature: number;
+  humidity: number;
+  windGusts: number;
+  vapourPressureDeficit: number;
+  precipitationRateMmH: number;
+  todayPrecipitationSum: number | null;
+}): FireRiskEstimate {
+  const {
+    temperature,
+    humidity,
+    windGusts,
+    vapourPressureDeficit,
+    precipitationRateMmH,
+    todayPrecipitationSum,
+  } = params;
+
+  const rh = Math.max(5, Math.min(100, humidity));
+  const cbiRaw =
+    (((110 - 1.373 * rh) - 0.54 * (10.2 - temperature)) *
+      (124 * Math.pow(10, -0.0142 * rh))) /
+    60;
+
+  let score = Math.max(0, cbiRaw);
+
+  const isDryConditions = rh < 50 && precipitationRateMmH < 0.2;
+  if (isDryConditions) {
+    // Wind-driven spread boost when vegetation air is dry
+    if (windGusts >= 25) {
+      score += Math.min(18, (windGusts - 25) * 0.45);
+    }
+    // Atmospheric dryness boost (VPD > 2.2 kPa strongly dries fine fuels)
+    if (vapourPressureDeficit >= 2.2) {
+      score += Math.min(12, (vapourPressureDeficit - 2.2) * 5);
+    }
+  }
+
+  // Wet fuels sharply reduce immediate ignition potential
+  if (precipitationRateMmH >= 0.5) {
+    score *= 0.2;
+  } else if (todayPrecipitationSum !== null && todayPrecipitationSum >= 8) {
+    score *= 0.45;
+  } else if (todayPrecipitationSum !== null && todayPrecipitationSum >= 3) {
+    score *= 0.7;
+  }
+
+  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  const rule303030Active =
+    temperature >= 30 &&
+    rh <= 30 &&
+    windGusts >= 30 &&
+    precipitationRateMmH < 0.2;
+
+  let level: FireRiskLevel;
+  let label: string;
+  if (clamped >= 95) {
+    level = 'extremo';
+    label = 'Extremo';
+  } else if (clamped >= 85) {
+    level = 'muy_alto';
+    label = 'Muy alto';
+  } else if (clamped >= 70) {
+    level = 'alto';
+    label = 'Alto';
+  } else if (clamped >= 45) {
+    level = 'moderado';
+    label = 'Moderado';
+  } else {
+    level = 'bajo';
+    label = 'Bajo';
+  }
+
+  return {
+    score: clamped,
+    level,
+    label,
+    rule303030Active,
+  };
+}
+
+/**
  * Fetches JSON preferring the Edge-cached same-origin `/api/*` endpoint in production,
  * transparently falling back to the direct public API if `/api/*` is unavailable.
  */
@@ -234,7 +337,7 @@ export async function fetchWeatherForecast(
 ): Promise<WeatherForecastData> {
   const roundedLat = lat.toFixed(2);
   const roundedLon = lon.toFixed(2);
-  const cacheKey = `forecast:v2:${roundedLat},${roundedLon}`;
+  const cacheKey = `forecast:v4:${roundedLat},${roundedLon}`;
 
   if (!options?.bypassCache) {
     const cached = getCached<WeatherForecastData>(cacheKey);
@@ -249,9 +352,9 @@ export async function fetchWeatherForecast(
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${encodeURIComponent(roundedLat)}` +
     `&longitude=${encodeURIComponent(roundedLon)}` +
-    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code` +
-    `&hourly=temperature_2m,precipitation_probability` +
-    `&daily=precipitation_sum` +
+    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation,weather_code,uv_index,shortwave_radiation,vapour_pressure_deficit,soil_moisture_0_to_1cm` +
+    `&hourly=temperature_2m,precipitation_probability,precipitation` +
+    `&daily=precipitation_sum,uv_index_max,sunshine_duration` +
     `&timezone=auto&forecast_days=3`;
 
   const data = await fetchJsonWithEdgeFallback<OpenMeteoForecastResponse>(
@@ -284,6 +387,7 @@ export async function fetchWeatherForecast(
     const isoTime = data.hourly.time[i];
     const temp = data.hourly.temperature_2m[i];
     const rainProb = data.hourly.precipitation_probability[i];
+    const rainMm = data.hourly.precipitation?.[i];
     const { label, dayLabel, fullDateLabel } = formatHourlyLabels(isoTime);
 
     hourly48h.push({
@@ -295,8 +399,17 @@ export async function fetchWeatherForecast(
       precipitationProbability: Number.isFinite(rainProb)
         ? Math.max(0, Math.min(100, Math.round(rainProb)))
         : 0,
+      precipitationMm: Number.isFinite(rainMm)
+        ? Math.max(0, Number(Number(rainMm).toFixed(1)))
+        : 0,
     });
   }
+
+  const todayIso = data.current.time.slice(0, 10);
+  const dailyIndex = Math.max(
+    0,
+    data.daily?.time?.findIndex((d) => d === todayIso) ?? 0,
+  );
 
   const rawIntervalSeconds = Number(data.current.interval);
   const intervalSeconds =
@@ -313,12 +426,56 @@ export async function fetchWeatherForecast(
   const precipitationRateMmH = Number(
     (rawPrecip * (3600 / intervalSeconds)).toFixed(1),
   );
-  const rawTodaySum = data.daily?.precipitation_sum?.[0];
+
+  const rawTodaySum = data.daily?.precipitation_sum?.[dailyIndex];
   const todayPrecipitationSum = Number.isFinite(rawTodaySum)
     ? Number(Number(rawTodaySum).toFixed(1))
     : null;
+
+  const rawUvMax = data.daily?.uv_index_max?.[dailyIndex];
+  const uvIndexMax = Number.isFinite(rawUvMax)
+    ? Number(Number(rawUvMax).toFixed(1))
+    : null;
+
+  const rawSunshineSec = data.daily?.sunshine_duration?.[dailyIndex];
+  const sunshineHours = Number.isFinite(rawSunshineSec)
+    ? Number((Number(rawSunshineSec) / 3600).toFixed(1))
+    : null;
+
   const rawWeatherCode = Number(data.current.weather_code);
   const weatherCode = Number.isFinite(rawWeatherCode) ? rawWeatherCode : 0;
+
+  const temperature = Number(data.current.temperature_2m.toFixed(1));
+  const humidity = Math.round(data.current.relative_humidity_2m);
+  const windSpeed = Number(data.current.wind_speed_10m.toFixed(1));
+  const windGusts = Number.isFinite(data.current.wind_gusts_10m)
+    ? Number(Number(data.current.wind_gusts_10m).toFixed(1))
+    : windSpeed;
+  const uvIndex = Number.isFinite(data.current.uv_index)
+    ? Math.max(0, Number(Number(data.current.uv_index).toFixed(1)))
+    : 0;
+  const shortwaveRadiation = Number.isFinite(data.current.shortwave_radiation)
+    ? Math.max(0, Math.round(Number(data.current.shortwave_radiation)))
+    : 0;
+  const vapourPressureDeficit = Number.isFinite(
+    data.current.vapour_pressure_deficit,
+  )
+    ? Math.max(0, Number(Number(data.current.vapour_pressure_deficit).toFixed(2)))
+    : 0;
+  const soilMoistureSurface = Number.isFinite(
+    data.current.soil_moisture_0_to_1cm,
+  )
+    ? Number(Number(data.current.soil_moisture_0_to_1cm).toFixed(3))
+    : null;
+
+  const fireRisk = computeFireRiskEstimate({
+    temperature,
+    humidity,
+    windGusts,
+    vapourPressureDeficit,
+    precipitationRateMmH,
+    todayPrecipitationSum,
+  });
 
   const result: WeatherForecastData = {
     latitude: data.latitude,
@@ -327,14 +484,22 @@ export async function fetchWeatherForecast(
     timezoneAbbreviation: data.timezone_abbreviation,
     current: {
       time: data.current.time,
-      temperature: Number(data.current.temperature_2m.toFixed(1)),
-      humidity: Math.round(data.current.relative_humidity_2m),
-      windSpeed: Number(data.current.wind_speed_10m.toFixed(1)),
+      temperature,
+      humidity,
+      windSpeed,
+      windGusts,
       precipitation: Number(rawPrecip.toFixed(2)),
       precipitationIntervalMinutes,
       precipitationRateMmH,
       weatherCode,
       todayPrecipitationSum,
+      uvIndex,
+      uvIndexMax,
+      shortwaveRadiation,
+      sunshineHours,
+      vapourPressureDeficit,
+      soilMoistureSurface,
+      fireRisk,
     },
     hourly48h,
   };
@@ -391,63 +556,6 @@ export async function searchCities(
   return cities;
 }
 
-export async function fetchRadarMaps(
-  signal?: AbortSignal,
-  options?: { bypassCache?: boolean },
-): Promise<RadarMapsData> {
-  const cacheKey = 'radar:maps';
-
-  if (!options?.bypassCache) {
-    const cached = getCached<RadarMapsData>(cacheKey);
-    if (cached) {
-      return cached.value;
-    }
-  }
-
-  const edgeUrl = options?.bypassCache ? '/api/radar?refresh=1' : '/api/radar';
-  const directUrl = 'https://api.rainviewer.com/public/weather-maps.json';
-
-  const data = await fetchJsonWithEdgeFallback<RainViewerApiResponse>(
-    edgeUrl,
-    directUrl,
-    'No se pudieron cargar los frames del radar',
-    signal,
-  );
-
-  const pastFrames: RadarFrame[] = (data.radar?.past ?? []).map((frame) => ({
-    time: frame.time,
-    path: frame.path,
-    type: 'past',
-  }));
-  const nowcastFrames: RadarFrame[] = (data.radar?.nowcast ?? []).map(
-    (frame) => ({
-      time: frame.time,
-      path: frame.path,
-      type: 'nowcast',
-    }),
-  );
-
-  const frames = [...pastFrames, ...nowcastFrames];
-  if (frames.length === 0) {
-    throw new Error('RainViewer no devolvió frames de radar disponibles.');
-  }
-
-  const result: RadarMapsData = {
-    host: data.host || 'https://tilecache.rainviewer.com',
-    generated: data.generated,
-    frames,
-    lastPastIndex: Math.max(0, pastFrames.length - 1),
-  };
-
-  setCached(cacheKey, result, RADAR_CACHE_TTL_MS);
-  return result;
-}
-
-export function buildRadarTileUrl(host: string, path: string): string {
-  // 512px high-DPI radar tiles rendered onto 256px grid, Color scheme 2 (Universal Blue), smooth=1, snow=1
-  return `${host}${path}/512/{z}/{x}/{y}/2/1_1.png`;
-}
-
 const REALEARTH_HOST = 'https://realearth.ssec.wisc.edu';
 const SATELLITE_MAX_FRAMES = 13;
 
@@ -474,15 +582,25 @@ function parseRealEarthTimestamp(raw: string): SatelliteFrame | null {
 }
 
 /**
+ * Checks whether coordinates fall inside NOAA GOES-19 (GOES-East) Full Disk coverage across the Americas.
+ */
+export function isWithinGoesEastCoverage(lat: number, lon: number): boolean {
+  return lon >= -145 && lon <= -10 && lat >= -70 && lat <= 70;
+}
+
+/**
  * Selects GOES-19 ABI Full Disk Band 13 enhanced IR across the Americas (10-minute cadence),
  * falling back to SSEC Global IR mosaic for locations outside GOES-East disk coverage.
  */
 export function getRecommendedSatelliteProduct(
   lat: number,
   lon: number,
+  mode: 'storms' | 'fire' = 'storms',
 ): SatelliteProduct {
-  if (lon >= -145 && lon <= -10 && lat >= -70 && lat <= 70) {
-    return 'G19-ABI-FD-BAND13-GRAD';
+  if (isWithinGoesEastCoverage(lat, lon)) {
+    return mode === 'fire'
+      ? 'G19-ABI-FD-fire-temperature-awips'
+      : 'G19-ABI-FD-BAND13-GRAD';
   }
   return 'globalir';
 }

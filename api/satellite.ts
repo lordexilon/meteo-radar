@@ -1,5 +1,6 @@
 const ALLOWED_PRODUCTS = new Set([
   'G19-ABI-FD-BAND13-GRAD',
+  'G19-ABI-FD-fire-temperature-awips',
   'globalir',
 ]);
 

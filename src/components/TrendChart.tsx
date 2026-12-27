@@ -58,6 +58,15 @@ function TrendTooltip({ active, payload }: CustomTooltipProps) {
             {point.precipitationProbability}%
           </span>
         </div>
+        <div className="flex items-center justify-between gap-5">
+          <span className="flex items-center gap-1.5 text-slate-400">
+            <span className="h-2 w-2 rounded-sm bg-sky-300/80" />
+            Lluvia est.
+          </span>
+          <span className="font-mono-nums font-semibold text-slate-200">
+            {point.precipitationMm.toFixed(1)} mm/h
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -74,6 +83,10 @@ export function TrendChart({
   const minTemp = temps.length > 0 ? Math.min(...temps) : null;
   const maxTemp = temps.length > 0 ? Math.max(...temps) : null;
   const maxRain = rainProbs.length > 0 ? Math.max(...rainProbs) : null;
+  const totalRain48h =
+    data.length > 0
+      ? data.reduce((sum, d) => sum + (d.precipitationMm ?? 0), 0)
+      : null;
 
   return (
     <section
@@ -91,7 +104,7 @@ export function TrendChart({
               Tendencias · Próximas 48 horas
             </h2>
             <p className="text-xs text-slate-400">
-              Temperatura (°C) y probabilidad de lluvia (%)
+              Temperatura (°C), prob. de lluvia (%) y mm/h · Modelo Open-Meteo
               {timezoneAbbreviation ? ` · ${timezoneAbbreviation}` : ''}
             </p>
           </div>
@@ -128,10 +141,13 @@ export function TrendChart({
           <div className="px-2 py-2.5">
             <div className="flex items-center justify-center gap-1 text-[11px] text-slate-400">
               <CloudRain className="h-3 w-3 text-indigo-400" />
-              <span>Pico lluvia</span>
+              <span>Lluvia 48h</span>
             </div>
             <div className="font-mono-nums mt-0.5 text-sm font-semibold text-indigo-300">
               {maxRain}%
+              {totalRain48h !== null && totalRain48h >= 0.5
+                ? ` · ${totalRain48h.toFixed(0)} mm`
+                : ''}
             </div>
           </div>
         </div>
