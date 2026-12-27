@@ -175,7 +175,15 @@ export function TrendChart({
             Sin datos horarios disponibles para esta ubicación.
           </div>
         ) : (
-          <div className="h-[300px] w-full sm:h-[340px] lg:h-[385px]">
+          <div
+            className="h-[300px] w-full sm:h-[340px] lg:h-[385px]"
+            role="img"
+            aria-label={
+              minTemp !== null && maxTemp !== null && maxRain !== null
+                ? `Gráfico de próximas 48 horas: temperatura mínima ${minTemp.toFixed(1)} grados, máxima ${maxTemp.toFixed(1)} grados, probabilidad máxima de lluvia ${maxRain} por ciento${totalRain48h !== null ? ` y acumulado estimado de ${totalRain48h.toFixed(1)} milímetros` : ''}.`
+                : 'Gráfico de tendencias meteorológicas de 48 horas.'
+            }
+          >
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={data}

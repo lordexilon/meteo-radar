@@ -176,27 +176,30 @@ export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
           type="button"
           id="copy-emergency-location-btn"
           onClick={() => void handleCopyLocation()}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:bg-slate-800 hover:text-sky-300"
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs font-semibold text-slate-100 transition-colors hover:border-sky-500/50 hover:bg-slate-800 hover:text-sky-300"
           title="Copiar ciudad y coordenadas para compartir con operadores o familiares"
         >
           {copiedCoords ? (
             <>
-              <Check className="h-3.5 w-3.5 text-emerald-400" />
+              <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
               <span className="text-emerald-300">Ubicación copiada</span>
             </>
           ) : (
             <>
-              <Copy className="h-3.5 w-3.5 text-sky-400" />
+              <Copy className="h-4 w-4 text-sky-400" aria-hidden="true" />
               <span>Copiar coordenadas</span>
             </>
           )}
         </button>
+        <span className="sr-only" aria-live="polite">
+          {copiedCoords ? 'Coordenadas de ubicación copiadas al portapapeles.' : ''}
+        </span>
       </div>
 
       {/* Explicit Realistic Disclaimer */}
       <div
         role="note"
-        className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-950/20 px-3.5 py-2.5 text-xs leading-relaxed text-amber-100/90"
+        className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-3 text-xs leading-relaxed text-amber-100"
       >
         <AlertTriangle
           className="mt-0.5 h-4 w-4 shrink-0 text-amber-400"
@@ -222,27 +225,28 @@ export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Direct 1-tap emergency phone numbers */}
           <div className="space-y-2.5 lg:col-span-5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-300 uppercase">
+            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-200 uppercase">
               <Phone className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
-              <span>Líneas directas · Paraguay</span>
+              <span>Líneas directas · Paraguay (tocar para llamar)</span>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
               {PARAGUAY_EMERGENCY_NUMBERS.map((item) => (
                 <a
                   key={item.number}
                   href={item.telHref}
-                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${PHONE_TONE_CLASSES[item.tone]}`}
+                  aria-label={`Llamar al ${item.number}, ${item.agency}: ${item.detail}`}
+                  className={`flex min-h-[58px] items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${PHONE_TONE_CLASSES[item.tone]}`}
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-slate-100">
+                    <div className="text-sm font-semibold text-slate-100">
                       {item.agency}
                     </div>
-                    <div className="truncate text-[11px] text-slate-400">
+                    <div className="a11y-sublabel text-xs text-slate-300">
                       {item.detail}
                     </div>
                   </div>
                   <span
-                    className={`font-mono-nums shrink-0 text-sm font-bold ${PHONE_NUMBER_CLASSES[item.tone]}`}
+                    className={`font-mono-nums shrink-0 text-base font-bold ${PHONE_NUMBER_CLASSES[item.tone]}`}
                   >
                     {item.number}
                   </span>
@@ -254,37 +258,37 @@ export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
           {/* Independent Official State Channels + How to request help */}
           <div className="flex flex-col justify-between gap-4 lg:col-span-7">
             <div className="space-y-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-300 uppercase">
+              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-200 uppercase">
                 <Waves
                   className="h-3.5 w-3.5 text-sky-400"
                   aria-hidden="true"
                 />
                 <span>Canales oficiales independientes</span>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {PARAGUAY_OFFICIAL_CHANNELS.map((channel) => (
                   <a
                     key={channel.url}
                     href={channel.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group flex items-start justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/65 px-3 py-2.5 transition-colors hover:border-sky-500/40 hover:bg-slate-800/70"
+                    className="group flex min-h-[56px] items-start justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/65 px-3.5 py-3 transition-colors hover:border-sky-500/40 hover:bg-slate-800/70"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold text-slate-100 group-hover:text-sky-300">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-100 group-hover:text-sky-300">
                           {channel.name}
                         </span>
-                        <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                        <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-200">
                           {channel.badge}
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                      <p className="a11y-sublabel mt-1 text-xs text-slate-300">
                         {channel.subtitle}
                       </p>
                     </div>
                     <ExternalLink
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500 transition-colors group-hover:text-sky-400"
+                      className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-colors group-hover:text-sky-400"
                       aria-hidden="true"
                     />
                   </a>
@@ -293,15 +297,15 @@ export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
             </div>
 
             {/* Practical guide: how to ask for help */}
-            <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 px-3.5 py-3 text-xs text-slate-300">
-              <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-slate-200">
-                <Info className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+            <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 px-4 py-3.5 text-xs text-slate-200">
+              <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-100">
+                <Info className="h-4 w-4 text-sky-400" aria-hidden="true" />
                 <span>Cómo solicitar ayuda de forma efectiva</span>
               </div>
-              <ul className="space-y-1 text-[11px] leading-relaxed text-slate-400">
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-300">
                 <li>
                   • Indicá{' '}
-                  <span className="text-slate-200">
+                  <span className="font-medium text-slate-100">
                     calle, transversales y barrio/ciudad
                   </span>{' '}
                   (o usá <em>Copiar coordenadas</em> para compartir tu punto de
@@ -309,7 +313,9 @@ export function EmergencyAssistPanel({ location }: EmergencyAssistPanelProps) {
                 </li>
                 <li>
                   • Especificá el{' '}
-                  <span className="text-slate-200">tipo de peligro actual</span>
+                  <span className="font-medium text-slate-100">
+                    tipo de peligro actual
+                  </span>
                   : personas atrapadas, agua en aumento, cables energizados
                   caídos o foco de incendio.
                 </li>

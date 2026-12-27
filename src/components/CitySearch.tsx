@@ -115,7 +115,7 @@ export function CitySearch({ selectedCity, onSelectCity }: CitySearchProps) {
     (isSearching || searchError !== null || results.length >= 0);
 
   return (
-    <div ref={containerRef} className="relative w-full sm:max-w-md">
+    <div ref={containerRef} className="relative w-full sm:min-w-[240px] sm:max-w-md">
       <label htmlFor="city-search-input" className="sr-only">
         Buscar ciudad
       </label>

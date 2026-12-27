@@ -51,10 +51,13 @@ export function MetricCard({
   return (
     <article
       id={id}
+      aria-label={
+        loading ? `${label}: cargando` : `${label}: ${value} ${unit}. ${sublabel}`
+      }
       className="group relative flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-slate-900/75 p-4 shadow-lg shadow-slate-950/40 backdrop-blur-sm transition-colors duration-200 hover:border-slate-700/90 hover:bg-slate-900/90 sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-medium tracking-wide text-slate-400 uppercase">
+        <span className="truncate text-xs font-semibold tracking-wide text-slate-300 uppercase">
           {label}
         </span>
         <div
@@ -82,7 +85,10 @@ export function MetricCard({
               </span>
             )}
           </div>
-          <p className="mt-1.5 truncate text-xs text-slate-400" title={sublabel}>
+          <p
+            className="a11y-sublabel mt-1.5 truncate text-xs text-slate-300/90"
+            title={sublabel}
+          >
             {sublabel}
           </p>
         </div>

@@ -12,11 +12,15 @@ import {
   HeartHandshake,
   LayoutGrid,
   MapPin,
+  Moon,
   PhoneCall,
   RefreshCw,
   Share,
   Sun,
   Thermometer,
+  Type,
+  Volume2,
+  VolumeX,
   Wind,
   X,
   Zap,
@@ -28,6 +32,20 @@ import { MetricCard, type MetricAccent } from './components/MetricCard';
 import { RadarMap } from './components/RadarMap';
 import { TrendChart } from './components/TrendChart';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import {
+  applyTextScale,
+  applyThemeMode,
+  buildSpokenWeatherSummary,
+  isSpeechSupported,
+  loadTextScale,
+  loadThemeMode,
+  saveTextScale,
+  saveThemeMode,
+  speakWeatherSummary,
+  stopSpeaking,
+  type TextScaleMode,
+  type ThemeMode,
+} from './services/accessibility';
 import {
   evaluateWeatherAlerts,
   getNotificationPermission,
@@ -191,6 +209,60 @@ export function App() {
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(loadAlertsEnabled);
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
   const [uiMode, setUiMode] = useState<UiMode>(loadUiMode);
+  const [textScale, setTextScale] = useState<TextScaleMode>(loadTextScale);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(loadThemeMode);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const speechAvailable = isSpeechSupported();
+
+  useEffect(() => {
+    applyTextScale(textScale);
+  }, [textScale]);
+
+  useEffect(() => {
+    applyThemeMode(themeMode);
+  }, [themeMode]);
+
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, []);
+
+  const handleToggleTextScale = useCallback(() => {
+    setTextScale((prev) => {
+      const next: TextScaleMode = prev === 'large' ? 'normal' : 'large';
+      saveTextScale(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleThemeMode = useCallback(() => {
+    setThemeMode((prev) => {
+      const next: ThemeMode = prev === 'light' ? 'dark' : 'light';
+      saveThemeMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSpeech = useCallback(() => {
+    if (isSpeaking) {
+      stopSpeaking();
+      setIsSpeaking(false);
+      return;
+    }
+    if (!forecast) return;
+
+    const rainDesc = describePrecipitation(
+      forecast.current.precipitationRateMmH,
+      forecast.current.weatherCode,
+      forecast.current.todayPrecipitationSum,
+    );
+    const summary = buildSpokenWeatherSummary(selectedCity, forecast, rainDesc);
+    setIsSpeaking(true);
+    const started = speakWeatherSummary(summary, () => setIsSpeaking(false));
+    if (!started) {
+      setIsSpeaking(false);
+    }
+  }, [isSpeaking, forecast, selectedCity]);
 
   const handleSetUiMode = useCallback((mode: UiMode) => {
     setUiMode(mode);
@@ -214,6 +286,8 @@ export function App() {
   } = usePwaInstall();
 
   const handleSelectCity = useCallback((city: CityLocation) => {
+    stopSpeaking();
+    setIsSpeaking(false);
     setSelectedCity(city);
     setIsLoading(true);
     setError(null);
@@ -325,15 +399,90 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
+      <a href="#main-content" className="skip-to-content">
+        Ir al contenido principal
+      </a>
+
       {/* Subtle atmospheric ambient gradient */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_at_top,_rgba(14,165,233,0.10),_transparent_62%)]"
         aria-hidden="true"
       />
 
-      <div className="relative mx-auto flex min-h-screen w-full max-w-7xl flex-col px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
+      <div className="relative mx-auto flex min-h-screen w-full max-w-7xl flex-col px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+        {/* Accessibility quick-controls bar (older adults, low vision & outdoor reading) */}
+        <nav
+          aria-label="Opciones de accesibilidad y lectura"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/75 px-3 py-2 text-xs"
+        >
+          <span className="font-medium text-slate-300">
+            Accesibilidad y lectura:
+          </span>
+
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              id="a11y-text-scale-btn"
+              onClick={handleToggleTextScale}
+              aria-pressed={textScale === 'large'}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
+                textScale === 'large'
+                  ? 'border-sky-500/60 bg-sky-500/20 text-sky-300'
+                  : 'border-slate-800 bg-slate-950/75 text-slate-200 hover:border-slate-700 hover:bg-slate-800'
+              }`}
+              title="Aumentar tamaño de letra y contraste para lectura más cómoda"
+            >
+              <Type className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{textScale === 'large' ? 'Texto grande ON' : 'A+ Texto grande'}</span>
+            </button>
+
+            <button
+              type="button"
+              id="a11y-theme-toggle-btn"
+              onClick={handleToggleThemeMode}
+              aria-pressed={themeMode === 'light'}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
+                themeMode === 'light'
+                  ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                  : 'border-slate-800 bg-slate-950/75 text-slate-200 hover:border-slate-700 hover:bg-slate-800'
+              }`}
+              title="Cambiar entre modo claro (alto contraste bajo el sol) y modo oscuro"
+            >
+              {themeMode === 'light' ? (
+                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{themeMode === 'light' ? 'Modo oscuro' : 'Modo claro'}</span>
+            </button>
+
+            {speechAvailable && (
+              <button
+                type="button"
+                id="a11y-read-aloud-btn"
+                onClick={handleToggleSpeech}
+                disabled={!forecast}
+                aria-pressed={isSpeaking}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition-colors disabled:opacity-45 ${
+                  isSpeaking
+                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                    : 'border-slate-800 bg-slate-950/75 text-slate-200 hover:border-slate-700 hover:bg-slate-800'
+                }`}
+                title="Escuchar un resumen hablado del clima actual y teléfonos de emergencia"
+              >
+                {isSpeaking ? (
+                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{isSpeaking ? 'Detener voz' : 'Escuchar resumen'}</span>
+              </button>
+            )}
+          </div>
+        </nav>
+
         {/* Header & Search */}
-        <header className="flex flex-col gap-4 border-b border-slate-800/80 pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <header className="flex flex-col gap-4 border-b border-slate-800/80 pb-5 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tracking-wider uppercase">
               <span className="inline-flex items-center gap-1.5 text-sky-400">
@@ -506,7 +655,18 @@ export function App() {
         </header>
 
         {/* Main Content */}
-        <main className="mt-5 flex flex-1 flex-col gap-5 sm:mt-6 sm:gap-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mt-5 flex flex-1 flex-col gap-5 focus:outline-none sm:mt-6 sm:gap-6"
+        >
+          <p className="sr-only" aria-live="polite">
+            {isLoading
+              ? `Cargando clima para ${selectedCity.name}.`
+              : forecast
+                ? `Mostrando clima para ${selectedCity.name}: ${forecast.current.temperature.toFixed(1)} grados.`
+                : ''}
+          </p>
           {/* iOS Safari Install Instructions Banner */}
           {showIosGuide && (
             <div

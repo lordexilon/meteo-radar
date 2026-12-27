@@ -536,7 +536,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                       id="radar-play-pause-btn"
                       disabled={totalFrames <= 1}
                       onClick={() => setIsPlaying((prev) => !prev)}
-                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-950 shadow-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9 ${
+                      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-950 shadow-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                         isFireView
                           ? 'bg-amber-400 shadow-amber-500/25 hover:bg-amber-300'
                           : 'bg-sky-500 shadow-sky-500/25 hover:bg-sky-400'
@@ -564,10 +564,10 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                           (prev) => (prev - 1 + totalFrames) % totalFrames,
                         );
                       }}
-                      className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:opacity-40 sm:inline-flex"
-                      aria-label="Frame anterior"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-200 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:opacity-40"
+                      aria-label="Cuadro satelital anterior"
                     >
-                      <SkipBack className="h-3.5 w-3.5" />
+                      <SkipBack className="h-4 w-4" />
                     </button>
 
                     <button
@@ -578,10 +578,10 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                         setIsPlaying(false);
                         setActiveIndex((prev) => (prev + 1) % totalFrames);
                       }}
-                      className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:opacity-40 sm:inline-flex"
-                      aria-label="Frame siguiente"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-200 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:opacity-40"
+                      aria-label="Cuadro satelital siguiente"
                     >
-                      <SkipForward className="h-3.5 w-3.5" />
+                      <SkipForward className="h-4 w-4" />
                     </button>
                   </div>
 
@@ -589,12 +589,12 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                     {currentFrame ? (
                       <>
                         <span
-                          className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                          className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${
                             isLatestObserved
                               ? isFireView
                                 ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30'
                                 : 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/30'
-                              : 'bg-slate-800 text-slate-300'
+                              : 'bg-slate-800 text-slate-200'
                           }`}
                         >
                           {isLatestObserved ? 'Reciente' : 'Pasado'}
@@ -607,7 +607,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                         </span>
                       </>
                     ) : (
-                      <span className="text-xs text-slate-400">
+                      <span className="text-xs text-slate-300">
                         Cargando satélite GOES-19...
                       </span>
                     )}
@@ -616,7 +616,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
 
                 {/* Row 2: timeline range slider */}
                 <div className="flex items-center gap-2.5">
-                  <span className="font-mono-nums hidden text-[11px] text-slate-500 sm:inline">
+                  <span className="font-mono-nums hidden text-xs text-slate-400 sm:inline">
                     {frames[0]
                       ? formatUnixTime(frames[0].time, timezone)
                       : '--:--'}
@@ -634,14 +634,19 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
                       setActiveIndex(Number(e.target.value));
                     }}
                     aria-label="Línea de tiempo satelital GOES-19"
-                    className="radar-slider h-5 w-full min-w-0 flex-1"
+                    aria-valuetext={
+                      currentFrame
+                        ? `Hora ${formatUnixTime(currentFrame.time, timezone)}, cuadro ${safeIndex + 1} de ${totalFrames}`
+                        : 'Cargando'
+                    }
+                    className="radar-slider h-6 w-full min-w-0 flex-1"
                     style={{
                       background: `linear-gradient(to right, ${isFireView ? '#f59e0b' : '#0ea5e9'} 0%, ${isFireView ? '#f59e0b' : '#0ea5e9'} ${sliderProgress}%, rgba(51, 65, 85, 0.85) ${sliderProgress}%, rgba(51, 65, 85, 0.85) 100%)`,
                       borderRadius: '9999px',
-                      height: '6px',
+                      height: '8px',
                     }}
                   />
-                  <span className="font-mono-nums shrink-0 text-[11px] text-slate-400">
+                  <span className="font-mono-nums shrink-0 text-xs text-slate-300">
                     {totalFrames > 0
                       ? `${safeIndex + 1}/${totalFrames}`
                       : '0/0'}
