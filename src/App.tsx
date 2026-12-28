@@ -30,7 +30,7 @@ import { CitySearch } from './components/CitySearch';
 import { EmergencyAssistPanel } from './components/EmergencyAssistPanel';
 import { MetricCard, type MetricAccent } from './components/MetricCard';
 import { RadarMap } from './components/RadarMap';
-import { DMH_URL, fetchNationalWeather, isParaguay, localDateTime, type NationalWeather } from './services/paraguayWeather';
+import { DMH_URL, fetchNationalWeather, isParaguay, localDateTime, portalCoverage, portalRecent, type NationalWeather } from './services/paraguayWeather';
 import { rainOutlook } from './services/rainSummary';
 import { TrendChart } from './components/TrendChart';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -399,6 +399,18 @@ export function App() {
     forecast !== null ? evaluateWeatherAlerts(selectedCity, forecast) : [];
 
   useEffect(() => {
+    const portal=national?.portal;
+    if (!alertsEnabled || !portal || !portalRecent(portal) ||
+        Date.now()-Date.parse(national.checkedAt)>10*60000 ||
+        portalCoverage(portal,selectedCity)!=='listed') return;
+    void notifyWeatherAlertIfNeeded({
+      id:`dmh-portal:${selectedCity.id}:${portal.issuedAt}`,
+      severity:'rain',
+      title:'Aviso oficial · Meteorología Paraguay',
+      body:`${portal.headline} Tu departamento figura en el aviso. Verificá la zona y el horario en meteorologia.gov.py/avisos/.`,
+    });
+  },[alertsEnabled,national,selectedCity]);
+  useEffect(() => {
     if (!alertsEnabled || activeAlerts.length === 0) return;
     for (const alert of activeAlerts) {
       void notifyWeatherAlertIfNeeded(alert);
@@ -412,6 +424,9 @@ export function App() {
   const outlook=forecast ? rainOutlook(forecast) : null;
   const nationalFresh=national&&Date.now()-Date.parse(national.checkedAt)<=10*60000?national:null;
   const validNationalAlerts=nationalFresh?.alerts.filter(a=>Date.parse(a.expires)>Date.now())??[];
+  const portalNotice=nationalFresh?.portal??null;
+  const portalMatch=portalNotice?portalCoverage(portalNotice,selectedCity):'unknown';
+  const portalIsRecent=portalNotice?portalRecent(portalNotice):false;
   const locationSubtitle = [selectedCity.admin1, selectedCity.country]
     .filter(Boolean)
     .join(', ');
@@ -760,8 +775,20 @@ export function App() {
           {isParaguay(selectedCity) && (
             <section className="space-y-2 rounded-2xl border border-slate-700 bg-slate-900/80 p-4" id="national-weather">
               <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold text-slate-100">Meteorología Paraguay · DMH/DINAC</h2><a href={DMH_URL} target="_blank" rel="noreferrer" className="text-sm text-sky-400 underline">Ver avisos oficiales</a></div>
-              {validNationalAlerts.map(a=><div key={a.id+':'+a.area} role="alert" className="rounded-lg border border-amber-500/60 bg-amber-950/40 p-3 text-sm"><strong>Aviso oficial disponible en CAP · {a.headline}</strong><p className="whitespace-pre-line">{a.description}</p><p className="text-xs text-slate-300">Emitido {localDateTime(a.sent)} · Desde {localDateTime(a.onset)} hasta {localDateTime(a.expires)} · {a.area}</p></div>)}
-              {!validNationalAlerts.length&&<p className="text-sm text-slate-300">{nationalLoading?'Consultando fuentes nacionales…':'No se pudo confirmar un aviso vigente para esta ubicación. Verificá el sitio oficial; no implica ausencia de riesgo.'}</p>}
+              {portalNotice ? (
+                <div id="dmh-portal-alert" role="status" className={`rounded-xl border p-3 text-sm space-y-1.5 ${portalIsRecent?'border-amber-500/60 bg-amber-950/40':'border-slate-600 bg-slate-800/60'}`}>
+                  <div className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true"/><strong>Último aviso oficial · Portal DMH/DINAC</strong></div>
+                  <p className="font-semibold">{portalNotice.headline}</p>
+                  <p className="text-xs text-slate-300">Emitido {localDateTime(portalNotice.issuedAt)} · Hora paraguaya{!portalIsRecent?' · Confirmá vigencia: publicación anterior.':''}</p>
+                  <p>{portalNotice.description}</p>
+                  <p><strong>Zona:</strong> {portalNotice.coverage}</p>
+                  <p><strong>Departamentos afectados:</strong> {portalNotice.departments}</p>
+                  <p className="text-xs text-slate-300">{portalMatch==='listed'?'Tu departamento figura en el aviso; revisá la zona específica.':portalMatch==='not-listed'?'Tu departamento no figura en este aviso. Esto no descarta riesgo local.':'No se pudo determinar si tu localidad está dentro del aviso.'}</p>
+                  <a href={DMH_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sky-300 underline">Fuente: Meteorología Paraguay <ExternalLink className="h-3 w-3" aria-hidden="true"/></a>
+                </div>
+              ) : !nationalLoading && <p className="text-sm text-slate-300">No se pudo confirmar el último aviso del portal. Consultá el enlace oficial.</p>}
+              {validNationalAlerts.map(a=><div key={a.id+':'+a.area} role="alert" className="rounded-lg border border-amber-500/60 bg-amber-950/40 p-3 text-sm"><strong>Boletín complementario · CAP · {a.headline}</strong><p className="whitespace-pre-line">{a.description}</p><p className="text-xs text-slate-300">Emitido {localDateTime(a.sent)} · Desde {localDateTime(a.onset)} hasta {localDateTime(a.expires)} · {a.area}</p></div>)}
+              {!portalNotice&&!validNationalAlerts.length&&<p className="text-sm text-slate-300">{nationalLoading?'Consultando fuentes nacionales…':'No se pudo confirmar un aviso vigente para esta ubicación. Verificá el sitio oficial; no implica ausencia de riesgo.'}</p>}
               {nationalFresh?.feedPublished&&<p className="text-xs text-slate-400">Última publicación del canal CAP: {localDateTime(nationalFresh.feedPublished)}. {nationalFresh.alertsAvailable?'El canal puede tener demoras.':'Consulta parcial.'}</p>}
               {nationalFresh?.station&&Date.now()-Date.parse(nationalFresh.station.observedAt)<=60*60000 ? <p className="text-sm text-slate-300">Estación {nationalFresh.station.city} · {Math.round(nationalFresh.station.distanceKm)} km · {localDateTime(nationalFresh.station.observedAt)}{nationalFresh.station.temperature!==null?` · ${nationalFresh.station.temperature} °C`:''}{nationalFresh.station.humidity!==null?` · Humedad ${nationalFresh.station.humidity}%`:''}{nationalFresh.station.windKmh!==null?` · Viento ${nationalFresh.station.windKmh} km/h`:''}{nationalFresh.station.rain!==null?` · Precipitación registrada ${nationalFresh.station.rain} mm`:''}. Observación de la estación, no de tu ubicación exacta.</p> : <p className="text-xs text-slate-400">Sin observación reciente de una estación oficial cercana.</p>}
             </section>

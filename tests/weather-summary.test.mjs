@@ -38,3 +38,19 @@ test('24h accumulation excludes future prediction; zero now does not erase yeste
  assert.equal(accumulatedPast24Hours(times,amounts,'2026-12-27T22:30'),null);
  assert.equal(accumulatedPast24Hours(times.slice(5),amounts.slice(5),'2026-12-27T22:30'),null);
 });
+
+import { parseDmhPortal } from '../src/services/parseDmhPortal.ts';
+import { portalCoverage, portalRecent } from '../src/services/paraguayWeather.ts';
+test('portal parser reads visible notice, ignores comments, and does not invent validity',()=>{
+ const html='<meta name="twitter:title" content="old"><article class="content"><h3>Fenómeno esperado: Tormentas</h3><!-- <p>Fecha: 25/12/2026</p> --><p><strong>Fecha:</strong> 27/12/2026</p><p><strong>Hora de emisión:</strong> 20:00:31 H.O.P.</p><p>Lluvia intensa.</p><p><strong>Zona de cobertura:</strong> Norte y este.</p><p><strong>Departamentos afectados:</strong> Concepción, Este de San Pedro, Pte. Hayes.</p></article>';
+ const current=Date.parse('2026-12-28T01:40:00Z');
+ const notice=parseDmhPortal(html,current);
+ assert.equal(notice.issuedAt,'2026-12-27T20:00:31-03:00');assert.equal(notice.headline,'Tormentas');assert.equal(notice.description,'Lluvia intensa.');
+ assert.equal(portalCoverage(notice,{admin1:'Presidente Hayes'}),'listed');
+ assert.equal(portalCoverage(notice,{admin1:'Central'}),'not-listed');
+ assert.equal(portalCoverage(notice,{}),'unknown');
+ assert.equal(portalRecent(notice,current),true);
+ assert.equal(portalRecent(notice,current+10*3600000),false);
+ assert.equal(parseDmhPortal(html.replace('27/12/2026','31/02/2026'),current),null);
+ assert.equal(parseDmhPortal(html.replace('Departamentos afectados:','Zonas:'),current),null);
+});

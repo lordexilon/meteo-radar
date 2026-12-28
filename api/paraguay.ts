@@ -1,4 +1,6 @@
+import { parseDmhPortal } from '../src/services/parseDmhPortal.ts';
 // Public sources only. No user coordinates are forwarded to the national feeds.
+const PORTAL = 'https://www.meteorologia.gov.py/avisos/';
 const STATIONS = 'https://www.meteorologia.gov.py/emas/data.json';
 const CAP_FEED = 'https://cap-sources.s3.amazonaws.com/py-dmh-es/rss.xml';
 const CAP_LINK = /^https:\/\/cap-sources\.s3\.amazonaws\.com\/py-dmh-es\/\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.xml$/;
@@ -25,12 +27,13 @@ async function cap() {
     documents: docs.flatMap(d => d.status === 'fulfilled' ? [d.value] : []) };
 }
 export async function GET(): Promise<Response> {
-  const [stationResult, alertResult] = await Promise.allSettled([
-    read(STATIONS).then(s => JSON.parse(s)), cap()
+  const [stationResult, alertResult, portalResult] = await Promise.allSettled([
+    read(STATIONS).then(s => JSON.parse(s)), cap(), read(PORTAL).then(html=>parseDmhPortal(html))
   ]);
   return Response.json({
     checkedAt: new Date().toISOString(),
     stations: stationResult.status === 'fulfilled' ? stationResult.value : null,
+    portal: portalResult.status === 'fulfilled' ? portalResult.value : null,
     cap: alertResult.status === 'fulfilled' ? alertResult.value : null
   }, {headers: {'Cache-Control':'public, max-age=60, s-maxage=180', 'CDN-Cache-Control':'public, s-maxage=180'}});
 }
