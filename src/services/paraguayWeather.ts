@@ -1,4 +1,5 @@
 import type { CityLocation } from './weatherApi';
+import type { PortalNotice } from './parseDmhPortal';
 
 export const DMH_URL = 'https://www.meteorologia.gov.py/avisos/';
 export interface NationalStation {
@@ -11,7 +12,7 @@ export interface NationalAlert {
 }
 export interface NationalWeather {
   checkedAt: string; feedPublished: string | null; station: NationalStation | null;
-  alerts: NationalAlert[]; alertsAvailable: boolean;
+  alerts: NationalAlert[]; alertsAvailable: boolean; portal: PortalNotice | null;
 }
 type Measure = { valor?: number | null; unidad_medida?: string };
 type StationRecord = { metadatos?: { nombre?: string; ciudad?: string; estado?: string; latitud?: number; longitud?: number }; ultima_observacion?: {
@@ -19,6 +20,7 @@ type StationRecord = { metadatos?: { nombre?: string; ciudad?: string; estado?: 
 }};
 interface NationalPayload {
   checkedAt: string;
+  portal?: PortalNotice | null;
   stations: { estaciones?: Record<string, StationRecord> } | null;
   cap: { published: string | null; complete: boolean; documents: string[] } | null;
 }
@@ -84,7 +86,7 @@ export async function fetchNationalWeather(city:CityLocation,signal:AbortSignal)
   const data:NationalPayload=await response.json();
   const now=Date.now(), checked=Date.parse(data.checkedAt);
   if(!Number.isFinite(checked)||now-checked>10*60000||checked>now+300000)throw new Error('Datos nacionales desactualizados');
-  return {checkedAt:data.checkedAt,feedPublished:data.cap?.published??null,
+  return {checkedAt:data.checkedAt,portal:data.portal??null,feedPublished:data.cap?.published??null,
     station:selectStation(data.stations?.estaciones??{},city,now),
     alerts:data.cap?parseNationalAlerts(data.cap.documents,city,now):[],
     alertsAvailable:!!data.cap?.complete};
@@ -92,4 +94,20 @@ export async function fetchNationalWeather(city:CityLocation,signal:AbortSignal)
 export function localDateTime(value:string, timezone='America/Asuncion'):string{
   const n=Date.parse(value);
   return Number.isFinite(n)?new Intl.DateTimeFormat('es-PY',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,timeZone:timezone}).format(n):'hora no disponible';
+}
+
+// The listed departments may include directional qualifications; never infer
+// that a specific municipality is affected solely from a department name.
+export function portalCoverage(notice:PortalNotice,city:CityLocation):'listed'|'not-listed'|'unknown'{
+  const normalize=(s:string)=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\bpte\.?\s+hayes\b/g,'presidente hayes').replace(/[^a-z0-9]+/g,' ').trim();
+  const dept=normalize(city.admin1??'');
+  if(!dept)return 'unknown';
+  const list=normalize(notice.departments);
+  return (' '+list+' ').includes(' '+dept+' ')?'listed':'not-listed';
+}
+// The portal does not provide explicit expiry. Label as a recent publication,
+// not a guarantee of active validity. Older notices remain visible as history.
+export function portalRecent(notice:PortalNotice,now=Date.now()):boolean{
+  const age=now-Date.parse(notice.issuedAt);
+  return Number.isFinite(age)&&age>=-300000&&age<=6*3600000;
 }

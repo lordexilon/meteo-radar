@@ -1,5 +1,5 @@
 import type { CityLocation, WeatherForecastData } from './weatherApi';
-import { localDateTime, type NationalWeather } from './paraguayWeather';
+import { localDateTime, portalCoverage, portalRecent, type NationalWeather } from './paraguayWeather';
 import { spokenRainOutlook } from './rainSummary';
 
 export type TextScaleMode = 'normal' | 'large';
@@ -130,9 +130,11 @@ export function buildSpokenWeatherSummary(
 
   const recent = national && Date.now()-Date.parse(national.checkedAt)<=10*60000 ? national : null;
   const validAlerts=recent?.alerts.filter(a=>Date.parse(a.expires)>Date.now()) ?? [];
-  const officialPart = isParaguay ? validAlerts.length
+  const portal=recent?.portal;
+  const portalPart = portal ? `Último aviso del portal oficial de Meteorología Paraguay, emitido el ${localDateTime(portal.issuedAt)}. ${portal.headline}. Departamentos afectados: ${portal.departments}. ${portalCoverage(portal,city)==='listed'?'Su departamento figura en el aviso; consulte la zona específica.':portalCoverage(portal,city)==='not-listed'?'Su departamento no figura en este aviso; esto no excluye riesgo local.':'No se pudo confirmar la zona de su ubicación.'} ${portalRecent(portal)?'':'Se trata de una publicación anterior; confirme vigencia. '}Consulte el portal oficial para actualizaciones.` : '';
+  const officialPart = isParaguay ? portalPart || (validAlerts.length
     ? validAlerts.map(a=>`Aviso de la Dirección de Meteorología publicado en el canal CAP el ${localDateTime(a.sent)}: ${a.headline}. ${a.description} Vigente hasta ${localDateTime(a.expires)}.`).join(' ') + ' El canal puede tener demoras. Consulte los avisos oficiales para confirmar actualizaciones.'
-    : 'No se pudo confirmar un aviso oficial vigente para su ubicación. Consulte Meteorología Paraguay; esto no significa ausencia de riesgo.' : '';
+    : 'No se pudo confirmar un aviso oficial vigente para su ubicación. Consulte Meteorología Paraguay; esto no significa ausencia de riesgo.') : '';
   const station=recent?.station;
   const obsPart=station && Date.now()-Date.parse(station.observedAt)<=60*60000
     ? `Estación oficial cercana en ${station.city}, a ${Math.round(station.distanceKm)} kilómetros. Observación de las ${localDateTime(station.observedAt)}.${station.rain!==null?` Precipitación registrada: ${station.rain} milímetros en la estación.`:''}` : isParaguay?'Sin una observación reciente de estación oficial cercana.':'';

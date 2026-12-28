@@ -37,3 +37,5 @@ npm run build
 - Pruebas puras: `node --test tests/weather-summary.test.mjs`.
 
 La única tarjeta de precipitación distingue la intensidad estimada ahora (mm/h) del acumulado estimado de las 24 horas completas anteriores (mm, hasta la hora indicada). Se consultan dos días previos en Open-Meteo; nunca se suman intervalos futuros. Si faltan muestras, el acumulado no se presenta como cero. El cálculo de riesgo de incendio usa también ese acumulado anterior, no el total previsto para hoy.
+
+El portal oficial https://www.meteorologia.gov.py/avisos/ se consulta directamente para el último aviso de corto plazo; el CAP se conserva como boletín complementario. Se extrae únicamente el texto visible con fecha de emisión, fenómeno, zona y departamentos. El HTML no es un API estable: si cambia su formato o falla la fuente, se informa que no pudo confirmarse el aviso. No se infiere una hora de vencimiento. Las publicaciones de más de seis horas se marcan como anteriores y no disparan notificaciones; el departamento listado no implica alerta puntual en cada localidad. La lectura del portal tiene prioridad en el audio.
