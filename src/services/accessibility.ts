@@ -1,4 +1,6 @@
 import type { CityLocation, WeatherForecastData } from './weatherApi';
+import { localDateTime, type NationalWeather } from './paraguayWeather';
+import { spokenRainOutlook } from './rainSummary';
 
 export type TextScaleMode = 'normal' | 'large';
 export type ThemeMode = 'dark' | 'light';
@@ -105,6 +107,8 @@ export function buildSpokenWeatherSummary(
   city: CityLocation,
   forecast: WeatherForecastData,
   rainDescription: string,
+  national?: NationalWeather | null,
+  satelliteTime?: number | null,
 ): string {
   const { current } = forecast;
   const cityName = city.name.replace('/', ' y ');
@@ -112,7 +116,8 @@ export function buildSpokenWeatherSummary(
   const rainPart =
     current.precipitationRateMmH > 0
       ? `${rainDescription}, con una intensidad estimada de ${current.precipitationRateMmH.toFixed(1)} milímetros por hora.`
-      : 'Sin lluvias registradas por el modelo en este momento.';
+      : 'El modelo no estima precipitación en este momento.';
+  const historyPart = current.past24hPrecipitation ? `En las últimas veinticuatro horas completas, hasta las ${current.past24hPrecipitation.through.slice(11,16)}, el modelo estima ${current.past24hPrecipitation.amount.toFixed(1)} milímetros acumulados.` : 'No hay datos completos de lluvia acumulada de las últimas veinticuatro horas.';
   const uvPart = `Radiación solar con índice UV ${current.uvIndex.toFixed(1)}, nivel ${describeUvSpoken(current.uvIndex)}.`;
   const firePart = `Riesgo meteorológico de incendio: ${current.fireRisk.label}.`;
 
@@ -123,7 +128,18 @@ export function buildSpokenWeatherSummary(
     ? 'Recuerde que esta aplicación es solo de referencia. Ante una emergencia en Paraguay, llame al 132 para bomberos, 911 para policía o 141 para ambulancias.'
     : 'Recuerde que esta aplicación es solo de referencia. Ante cualquier emergencia, comuníquese con los servicios locales.';
 
-  return `Resumen del clima en ${cityName}. Temperatura actual: ${temp} grados, humedad del ${current.humidity} por ciento y viento de ${Math.round(current.windSpeed)} kilómetros por hora. ${rainPart} ${uvPart} ${firePart} ${emergencyPart}`;
+  const recent = national && Date.now()-Date.parse(national.checkedAt)<=10*60000 ? national : null;
+  const validAlerts=recent?.alerts.filter(a=>Date.parse(a.expires)>Date.now()) ?? [];
+  const officialPart = isParaguay ? validAlerts.length
+    ? validAlerts.map(a=>`Aviso de la Dirección de Meteorología publicado en el canal CAP el ${localDateTime(a.sent)}: ${a.headline}. ${a.description} Vigente hasta ${localDateTime(a.expires)}.`).join(' ') + ' El canal puede tener demoras. Consulte los avisos oficiales para confirmar actualizaciones.'
+    : 'No se pudo confirmar un aviso oficial vigente para su ubicación. Consulte Meteorología Paraguay; esto no significa ausencia de riesgo.' : '';
+  const station=recent?.station;
+  const obsPart=station && Date.now()-Date.parse(station.observedAt)<=60*60000
+    ? `Estación oficial cercana en ${station.city}, a ${Math.round(station.distanceKm)} kilómetros. Observación de las ${localDateTime(station.observedAt)}.${station.rain!==null?` Precipitación registrada: ${station.rain} milímetros en la estación.`:''}` : isParaguay?'Sin una observación reciente de estación oficial cercana.':'';
+  const mapPart=satelliteTime
+    ? `Imagen satelital del mapa: ${localDateTime(new Date(satelliteTime*1000).toISOString(),forecast.timezone)}. ${Date.now()-satelliteTime*1000>30*60000?'La imagen tiene más de treinta minutos. ':''}Muestra nubes observadas, no un pronóstico de lluvia.`
+    : 'La hora de la imagen satelital no está disponible.';
+  return `Resumen del clima en ${cityName}. ${officialPart} Temperatura estimada por el modelo: ${temp} grados, humedad del ${current.humidity} por ciento y viento de ${Math.round(current.windSpeed)} kilómetros por hora. ${rainPart} ${historyPart} ${spokenRainOutlook(forecast)} ${obsPart} ${mapPart} ${uvPart} ${firePart} ${emergencyPart}`;
 }
 
 export function speakWeatherSummary(

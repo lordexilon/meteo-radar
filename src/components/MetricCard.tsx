@@ -8,6 +8,7 @@ export interface MetricCardProps {
   value: string;
   unit: string;
   sublabel: string;
+  secondaryLabel?: string;
   icon: LucideIcon;
   accent?: MetricAccent;
   loading?: boolean;
@@ -42,6 +43,7 @@ export function MetricCard({
   value,
   unit,
   sublabel,
+  secondaryLabel,
   icon: Icon,
   accent = 'sky',
   loading = false,
@@ -52,7 +54,7 @@ export function MetricCard({
     <article
       id={id}
       aria-label={
-        loading ? `${label}: cargando` : `${label}: ${value} ${unit}. ${sublabel}`
+        loading ? `${label}: cargando` : `${label}: ${value} ${unit}. ${sublabel}. ${secondaryLabel ?? ''}`
       }
       className="group relative flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-slate-900/75 p-4 shadow-lg shadow-slate-950/40 backdrop-blur-sm transition-colors duration-200 hover:border-slate-700/90 hover:bg-slate-900/90 sm:p-5"
     >
@@ -91,6 +93,7 @@ export function MetricCard({
           >
             {sublabel}
           </p>
+          {secondaryLabel && <p className="mt-1.5 text-xs leading-snug text-slate-200">{secondaryLabel}</p>}
         </div>
       )}
     </article>

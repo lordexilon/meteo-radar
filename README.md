@@ -27,3 +27,13 @@ npm run build
 1. Importa este repositorio en [vercel.com/new](https://vercel.com/new).
 2. Vercel detecta **Vite** automáticamente (`npm run build` → `dist`).
 3. *(Opcional)* Si deseas usar el mapa base `CARTO dark_all` (desde agosto de 2026 CARTO requiere una API key gratuita de `carto.com/basemaps/apikey`), define la variable de entorno `VITE_CARTO_API_KEY` en Vercel. Sin esa variable, la aplicación utiliza OpenStreetMap en modo oscuro sin necesidad de API key.
+
+### Fuentes Paraguay y pronóstico hablado
+
+- Open-Meteo: probabilidad horaria de precipitación (intervalo que finaliza a la hora indicada), acumulado estimado, códigos WMO de tormenta y ráfagas. No se inventa un porcentaje de tormenta ni se interpreta la probabilidad de lluvia como tal.
+- DMH/DINAC: `https://www.meteorologia.gov.py/emas/data.json`, observaciones de estaciones, seleccionando la más cercana (máximo 30 km y antigüedad de 60 minutos), con hora y distancia explícitas. La precipitación de estación no se convierte en tasa horaria sin conocer su intervalo.
+- Avisos CAP: canal RSS registrado por OMM `https://cap-sources.s3.amazonaws.com/py-dmh-es/rss.xml`. Se procesan únicamente mensajes públicos reales, vigencia, actualizaciones/cancelaciones y polígonos/círculos; se muestra fecha de publicación y enlace al portal DMH. Canal no exhaustivo ni garantía de ausencia de alertas; puede presentar demoras. Sin caché offline de avisos.
+- El mapa vigente usa imágenes satelitales GOES-19/RealEarth, no un pronóstico futuro. Audio indica la fecha/hora de la imagen seleccionada y si supera 30 minutos. Las estimaciones del modelo no sustituyen avisos oficiales.
+- Pruebas puras: `node --test tests/weather-summary.test.mjs`.
+
+La única tarjeta de precipitación distingue la intensidad estimada ahora (mm/h) del acumulado estimado de las 24 horas completas anteriores (mm, hasta la hora indicada). Se consultan dos días previos en Open-Meteo; nunca se suman intervalos futuros. Si faltan muestras, el acumulado no se presenta como cero. El cálculo de riesgo de incendio usa también ese acumulado anterior, no el total previsto para hoy.
