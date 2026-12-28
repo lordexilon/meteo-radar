@@ -40,6 +40,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Official alerts are time-sensitive; never use an offline copy.
+  if (url.pathname === '/api/paraguay') {
+    event.respondWith(fetch(request));
+    return;
+  }
+
   // Network-first with offline cache fallback for same-origin /api/* endpoints
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(

@@ -55,7 +55,7 @@ function TrendTooltip({ active, payload }: CustomTooltipProps) {
             Prob. lluvia
           </span>
           <span className="font-mono-nums font-semibold text-indigo-300">
-            {point.precipitationProbability}%
+            {point.precipitationProbability === null ? "N/D" : `${point.precipitationProbability}%`}
           </span>
         </div>
         <div className="flex items-center justify-between gap-5">
@@ -78,7 +78,7 @@ export function TrendChart({
   timezoneAbbreviation,
 }: TrendChartProps) {
   const temps = data.map((d) => d.temperature);
-  const rainProbs = data.map((d) => d.precipitationProbability);
+  const rainProbs = data.map((d) => d.precipitationProbability).filter((p): p is number => typeof p === "number");
 
   const minTemp = temps.length > 0 ? Math.min(...temps) : null;
   const maxTemp = temps.length > 0 ? Math.max(...temps) : null;

@@ -26,9 +26,9 @@ export async function GET(request: Request): Promise<Response> {
     `?latitude=${encodeURIComponent(lat)}` +
     `&longitude=${encodeURIComponent(lon)}` +
     `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation,weather_code,uv_index,shortwave_radiation,vapour_pressure_deficit,soil_moisture_0_to_1cm` +
-    `&hourly=temperature_2m,precipitation_probability,precipitation` +
+    `&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_gusts_10m` +
     `&daily=precipitation_sum,uv_index_max,sunshine_duration` +
-    `&timezone=auto&forecast_days=3`;
+    `&timezone=auto&past_days=2&forecast_days=3`;
 
   try {
     const upstream = await fetch(upstreamUrl, {

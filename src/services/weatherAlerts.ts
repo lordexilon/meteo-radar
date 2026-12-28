@@ -73,13 +73,13 @@ export function evaluateWeatherAlerts(
     const next3h = hourly48h.slice(0, 3);
     const peakRainHour = next3h.reduce<(typeof next3h)[number] | null>(
       (best, point) =>
-        !best || point.precipitationProbability > best.precipitationProbability
+        !best || (point.precipitationProbability ?? -1) > (best.precipitationProbability ?? -1)
           ? point
           : best,
       null,
     );
 
-    if (peakRainHour && peakRainHour.precipitationProbability >= 70) {
+    if (peakRainHour && (peakRainHour.precipitationProbability ?? -1) >= 70) {
       alerts.push({
         id: `${city.id}:rain-soon`,
         severity: 'rain',

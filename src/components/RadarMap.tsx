@@ -25,6 +25,7 @@ import {
 export interface RadarMapProps {
   location: CityLocation;
   timezone?: string;
+  onFrameTime?: (time: number | null) => void;
 }
 
 type SatelliteMode = 'storms' | 'fire';
@@ -64,7 +65,7 @@ function createLocationMarkerIcon(): L.DivIcon {
   });
 }
 
-export function RadarMap({ location, timezone }: RadarMapProps) {
+export function RadarMap({ location, timezone, onFrameTime }: RadarMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
@@ -250,6 +251,7 @@ export function RadarMap({ location, timezone }: RadarMapProps) {
   const safeIndex =
     frames.length > 0 ? Math.min(activeIndex, frames.length - 1) : 0;
   const currentFrame = frames[safeIndex] ?? null;
+  useEffect(() => { onFrameTime?.(layerError ? null : currentFrame?.time ?? null); }, [onFrameTime, currentFrame?.time, layerError]);
 
   // Swap active GOES-19 / Global IR satellite tile layer without flicker
   useEffect(() => {

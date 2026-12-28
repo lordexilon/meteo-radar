@@ -30,6 +30,8 @@ import { CitySearch } from './components/CitySearch';
 import { EmergencyAssistPanel } from './components/EmergencyAssistPanel';
 import { MetricCard, type MetricAccent } from './components/MetricCard';
 import { RadarMap } from './components/RadarMap';
+import { DMH_URL, fetchNationalWeather, isParaguay, localDateTime, type NationalWeather } from './services/paraguayWeather';
+import { rainOutlook } from './services/rainSummary';
 import { TrendChart } from './components/TrendChart';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import {
@@ -114,7 +116,6 @@ function describeWmoPrecipitation(weatherCode: number): string | null {
 function describePrecipitation(
   rateMmH: number,
   weatherCode: number,
-  todaySumMm: number | null,
 ): string {
   const wmoLabel = describeWmoPrecipitation(weatherCode);
   let status: string;
@@ -131,9 +132,6 @@ function describePrecipitation(
     status = 'Sin lluvia ahora';
   }
 
-  if (todaySumMm !== null && todaySumMm >= 0.5) {
-    return `${status} · Hoy ~${todaySumMm.toFixed(1)} mm`;
-  }
   return status;
 }
 
@@ -212,6 +210,9 @@ export function App() {
   const [textScale, setTextScale] = useState<TextScaleMode>(loadTextScale);
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadThemeMode);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [national, setNational] = useState<NationalWeather | null>(null);
+  const [nationalLoading,setNationalLoading]=useState(false);
+  const [satelliteTime,setSatelliteTime]=useState<number|null>(null);
 
   const speechAvailable = isSpeechSupported();
 
@@ -254,15 +255,14 @@ export function App() {
     const rainDesc = describePrecipitation(
       forecast.current.precipitationRateMmH,
       forecast.current.weatherCode,
-      forecast.current.todayPrecipitationSum,
     );
-    const summary = buildSpokenWeatherSummary(selectedCity, forecast, rainDesc);
+    const summary = buildSpokenWeatherSummary(selectedCity, forecast, rainDesc, national, satelliteTime);
     setIsSpeaking(true);
     const started = speakWeatherSummary(summary, () => setIsSpeaking(false));
     if (!started) {
       setIsSpeaking(false);
     }
-  }, [isSpeaking, forecast, selectedCity]);
+  }, [isSpeaking, forecast, selectedCity, national, satelliteTime]);
 
   const handleSetUiMode = useCallback((mode: UiMode) => {
     setUiMode(mode);
@@ -288,6 +288,9 @@ export function App() {
   const handleSelectCity = useCallback((city: CityLocation) => {
     stopSpeaking();
     setIsSpeaking(false);
+    setNational(null);
+    setSatelliteTime(null);
+    setForecast(null);
     setSelectedCity(city);
     setIsLoading(true);
     setError(null);
@@ -369,16 +372,27 @@ export function App() {
     return () => controller.abort();
   }, [selectedCity, fetchRequest]);
 
+  useEffect(() => {
+    if(!isParaguay(selectedCity)) { setNational(null); setNationalLoading(false); return; }
+    const controller = new AbortController();
+    setNational(null); setNationalLoading(true);
+    fetchNationalWeather(selectedCity,controller.signal)
+      .then(data=>{if(!controller.signal.aborted)setNational(data);})
+      .catch(()=>{if(!controller.signal.aborted)setNational(null);})
+      .finally(()=>{if(!controller.signal.aborted)setNationalLoading(false);});
+    return ()=>controller.abort();
+  },[selectedCity,fetchRequest]);
+
   // Periodic background-tab monitoring while app is open when alerts are enabled
   useEffect(() => {
-    if (!alertsEnabled) return;
+    if (!alertsEnabled && !isParaguay(selectedCity)) return;
 
     const intervalId = window.setInterval(() => {
       setFetchRequest((prev) => ({ tick: prev.tick + 1, bypassCache: false }));
     }, ACTIVE_MONITOR_INTERVAL_MS);
 
     return () => window.clearInterval(intervalId);
-  }, [alertsEnabled]);
+  }, [alertsEnabled,selectedCity]);
 
   // Evaluate all active weather alerts (storms/rain, fire risk, strong UV, wind, heat)
   const activeAlerts =
@@ -395,6 +409,9 @@ export function App() {
     selectedCity.latitude === DEFAULT_LOCATION.latitude &&
     selectedCity.longitude === DEFAULT_LOCATION.longitude;
 
+  const outlook=forecast ? rainOutlook(forecast) : null;
+  const nationalFresh=national&&Date.now()-Date.parse(national.checkedAt)<=10*60000?national:null;
+  const validNationalAlerts=nationalFresh?.alerts.filter(a=>Date.parse(a.expires)>Date.now())??[];
   const locationSubtitle = [selectedCity.admin1, selectedCity.country]
     .filter(Boolean)
     .join(', ');
@@ -470,7 +487,7 @@ export function App() {
                     ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
                     : 'border-slate-800 bg-slate-950/75 text-slate-200 hover:border-slate-700 hover:bg-slate-800'
                 }`}
-                title="Escuchar un resumen hablado del clima actual y teléfonos de emergencia"
+                title="Escuchar condiciones, pronóstico, avisos oficiales y hora del satélite"
               >
                 {isSpeaking ? (
                   <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
@@ -740,6 +757,16 @@ export function App() {
             </div>
           )}
 
+          {isParaguay(selectedCity) && (
+            <section className="space-y-2 rounded-2xl border border-slate-700 bg-slate-900/80 p-4" id="national-weather">
+              <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold text-slate-100">Meteorología Paraguay · DMH/DINAC</h2><a href={DMH_URL} target="_blank" rel="noreferrer" className="text-sm text-sky-400 underline">Ver avisos oficiales</a></div>
+              {validNationalAlerts.map(a=><div key={a.id+':'+a.area} role="alert" className="rounded-lg border border-amber-500/60 bg-amber-950/40 p-3 text-sm"><strong>Aviso oficial disponible en CAP · {a.headline}</strong><p className="whitespace-pre-line">{a.description}</p><p className="text-xs text-slate-300">Emitido {localDateTime(a.sent)} · Desde {localDateTime(a.onset)} hasta {localDateTime(a.expires)} · {a.area}</p></div>)}
+              {!validNationalAlerts.length&&<p className="text-sm text-slate-300">{nationalLoading?'Consultando fuentes nacionales…':'No se pudo confirmar un aviso vigente para esta ubicación. Verificá el sitio oficial; no implica ausencia de riesgo.'}</p>}
+              {nationalFresh?.feedPublished&&<p className="text-xs text-slate-400">Última publicación del canal CAP: {localDateTime(nationalFresh.feedPublished)}. {nationalFresh.alertsAvailable?'El canal puede tener demoras.':'Consulta parcial.'}</p>}
+              {nationalFresh?.station&&Date.now()-Date.parse(nationalFresh.station.observedAt)<=60*60000 ? <p className="text-sm text-slate-300">Estación {nationalFresh.station.city} · {Math.round(nationalFresh.station.distanceKm)} km · {localDateTime(nationalFresh.station.observedAt)}{nationalFresh.station.temperature!==null?` · ${nationalFresh.station.temperature} °C`:''}{nationalFresh.station.humidity!==null?` · Humedad ${nationalFresh.station.humidity}%`:''}{nationalFresh.station.windKmh!==null?` · Viento ${nationalFresh.station.windKmh} km/h`:''}{nationalFresh.station.rain!==null?` · Precipitación registrada ${nationalFresh.station.rain} mm`:''}. Observación de la estación, no de tu ubicación exacta.</p> : <p className="text-xs text-slate-400">Sin observación reciente de una estación oficial cercana.</p>}
+            </section>
+          )}
+          {outlook && <section id="rain-outlook" className="rounded-2xl border border-indigo-500/30 bg-slate-900/80 p-4 text-sm space-y-1"><h2 className="font-semibold text-slate-100">Próximas 6 horas · Open-Meteo</h2><p>{outlook.peak?`Probabilidad máxima de lluvia: ${outlook.peak.precipitationProbability}% · ${outlook.peak.fullDateLabel} (hora final del intervalo)`:'Probabilidad de lluvia no disponible.'}</p>{outlook.strongest&&<p>Mayor acumulado estimado: {outlook.strongest.precipitationMm.toFixed(1)} mm · {outlook.strongest.fullDateLabel}</p>}<p className="text-slate-300">{outlook.storm?`Posibles tormentas: ${outlook.storm.fullDateLabel}. Porcentaje específico no disponible.`:outlook.stormDataAvailable?'El modelo no indica tormentas en este período; no descarta tormentas locales.':'Pronóstico de tormentas no disponible.'}{outlook.wind!==null?` Ráfagas hasta ${Math.round(outlook.wind)} km/h.`:''}</p></section>}
           {/* Active Weather Advisory Banners (simultaneous rain/storm, fire, UV, wind, heat) */}
           {activeAlerts.length > 0 && !error && (
             <div className="flex flex-col gap-2.5" id="active-weather-alerts">
@@ -866,13 +893,13 @@ export function App() {
               unit="mm/h"
               sublabel={
                 forecast
-                  ? describePrecipitation(
+                  ? 'Ahora · ' + describePrecipitation(
                       forecast.current.precipitationRateMmH,
                       forecast.current.weatherCode,
-                      forecast.current.todayPrecipitationSum,
                     )
                   : 'Consultando lluvia...'
               }
+              secondaryLabel={forecast ? forecast.current.past24hPrecipitation ? `Últimas 24 h: ${forecast.current.past24hPrecipitation.amount.toFixed(1)} mm est. (hasta ${forecast.current.past24hPrecipitation.through.slice(11,16)})` : 'Últimas 24 h: sin datos completos' : undefined}
               icon={CloudRain}
               accent="indigo"
               loading={isLoading && !forecast}
@@ -923,6 +950,7 @@ export function App() {
               <RadarMap
                 location={selectedCity}
                 timezone={forecast?.timezone ?? selectedCity.timezone}
+                onFrameTime={setSatelliteTime}
               />
 
               <div className="flex justify-center">
@@ -946,6 +974,7 @@ export function App() {
                   <RadarMap
                     location={selectedCity}
                     timezone={forecast?.timezone ?? selectedCity.timezone}
+                onFrameTime={setSatelliteTime}
                   />
                 </div>
 

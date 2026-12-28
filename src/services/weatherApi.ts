@@ -1,4 +1,5 @@
 import { getCached, setCached } from './cache';
+import { accumulatedPast24Hours } from './precipitationHistory';
 
 export interface CityLocation {
   id: number;
@@ -52,8 +53,8 @@ export interface CurrentWeather {
   precipitationRateMmH: number;
   /** WMO weather interpretation code (0-99). */
   weatherCode: number;
-  /** Model-estimated total precipitation for today in mm. */
-  todayPrecipitationSum: number | null;
+  /** Model-estimated precipitation over the last 24 completed hourly intervals. */
+  past24hPrecipitation: {amount:number;through:string} | null;
   /** Current UV index (WHO scale). */
   uvIndex: number;
   /** Today's peak UV index. */
@@ -76,7 +77,9 @@ export interface HourlyPoint {
   dayLabel: string;
   fullDateLabel: string;
   temperature: number;
-  precipitationProbability: number;
+  precipitationProbability: number | null;
+  weatherCode: number | null;
+  windGusts: number | null;
   /** Model-estimated precipitation amount for this hour in mm/h. */
   precipitationMm: number;
 }
@@ -130,8 +133,10 @@ interface OpenMeteoForecastResponse {
   hourly: {
     time: string[];
     temperature_2m: number[];
-    precipitation_probability: number[];
-    precipitation?: number[];
+    precipitation_probability?: (number | null)[];
+    weather_code?: (number | null)[];
+    wind_gusts_10m?: (number | null)[];
+    precipitation?: (number | null)[];
   };
   daily?: {
     time?: string[];
@@ -225,7 +230,7 @@ export function computeFireRiskEstimate(params: {
   windGusts: number;
   vapourPressureDeficit: number;
   precipitationRateMmH: number;
-  todayPrecipitationSum: number | null;
+  past24hPrecipitationSum: number | null;
 }): FireRiskEstimate {
   const {
     temperature,
@@ -233,7 +238,7 @@ export function computeFireRiskEstimate(params: {
     windGusts,
     vapourPressureDeficit,
     precipitationRateMmH,
-    todayPrecipitationSum,
+    past24hPrecipitationSum,
   } = params;
 
   const rh = Math.max(5, Math.min(100, humidity));
@@ -259,9 +264,9 @@ export function computeFireRiskEstimate(params: {
   // Wet fuels sharply reduce immediate ignition potential
   if (precipitationRateMmH >= 0.5) {
     score *= 0.2;
-  } else if (todayPrecipitationSum !== null && todayPrecipitationSum >= 8) {
+  } else if (past24hPrecipitationSum !== null && past24hPrecipitationSum >= 8) {
     score *= 0.45;
-  } else if (todayPrecipitationSum !== null && todayPrecipitationSum >= 3) {
+  } else if (past24hPrecipitationSum !== null && past24hPrecipitationSum >= 3) {
     score *= 0.7;
   }
 
@@ -337,7 +342,7 @@ export async function fetchWeatherForecast(
 ): Promise<WeatherForecastData> {
   const roundedLat = lat.toFixed(2);
   const roundedLon = lon.toFixed(2);
-  const cacheKey = `forecast:v4:${roundedLat},${roundedLon}`;
+  const cacheKey = `forecast:v6:${roundedLat},${roundedLon}`;
 
   if (!options?.bypassCache) {
     const cached = getCached<WeatherForecastData>(cacheKey);
@@ -353,9 +358,9 @@ export async function fetchWeatherForecast(
     `?latitude=${encodeURIComponent(roundedLat)}` +
     `&longitude=${encodeURIComponent(roundedLon)}` +
     `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation,weather_code,uv_index,shortwave_radiation,vapour_pressure_deficit,soil_moisture_0_to_1cm` +
-    `&hourly=temperature_2m,precipitation_probability,precipitation` +
+    `&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_gusts_10m` +
     `&daily=precipitation_sum,uv_index_max,sunshine_duration` +
-    `&timezone=auto&forecast_days=3`;
+    `&timezone=auto&past_days=2&forecast_days=3`;
 
   const data = await fetchJsonWithEdgeFallback<OpenMeteoForecastResponse>(
     edgeUrl,
@@ -386,7 +391,7 @@ export async function fetchWeatherForecast(
   for (let i = startIndex; i < endIndex; i++) {
     const isoTime = data.hourly.time[i];
     const temp = data.hourly.temperature_2m[i];
-    const rainProb = data.hourly.precipitation_probability[i];
+    const rainProb = data.hourly.precipitation_probability?.[i];
     const rainMm = data.hourly.precipitation?.[i];
     const { label, dayLabel, fullDateLabel } = formatHourlyLabels(isoTime);
 
@@ -396,9 +401,11 @@ export async function fetchWeatherForecast(
       dayLabel,
       fullDateLabel,
       temperature: Number.isFinite(temp) ? Number(temp.toFixed(1)) : 0,
-      precipitationProbability: Number.isFinite(rainProb)
+      precipitationProbability: typeof rainProb === "number" && Number.isFinite(rainProb)
         ? Math.max(0, Math.min(100, Math.round(rainProb)))
-        : 0,
+        : null,
+      weatherCode: data.hourly.weather_code?.[i] ?? null,
+      windGusts: data.hourly.wind_gusts_10m?.[i] ?? null,
       precipitationMm: Number.isFinite(rainMm)
         ? Math.max(0, Number(Number(rainMm).toFixed(1)))
         : 0,
@@ -427,10 +434,7 @@ export async function fetchWeatherForecast(
     (rawPrecip * (3600 / intervalSeconds)).toFixed(1),
   );
 
-  const rawTodaySum = data.daily?.precipitation_sum?.[dailyIndex];
-  const todayPrecipitationSum = Number.isFinite(rawTodaySum)
-    ? Number(Number(rawTodaySum).toFixed(1))
-    : null;
+  const past24hPrecipitation = accumulatedPast24Hours(data.hourly.time, data.hourly.precipitation, data.current.time);
 
   const rawUvMax = data.daily?.uv_index_max?.[dailyIndex];
   const uvIndexMax = Number.isFinite(rawUvMax)
@@ -474,7 +478,7 @@ export async function fetchWeatherForecast(
     windGusts,
     vapourPressureDeficit,
     precipitationRateMmH,
-    todayPrecipitationSum,
+    past24hPrecipitationSum: past24hPrecipitation?.amount ?? null,
   });
 
   const result: WeatherForecastData = {
@@ -492,7 +496,7 @@ export async function fetchWeatherForecast(
       precipitationIntervalMinutes,
       precipitationRateMmH,
       weatherCode,
-      todayPrecipitationSum,
+      past24hPrecipitation,
       uvIndex,
       uvIndexMax,
       shortwaveRadiation,
